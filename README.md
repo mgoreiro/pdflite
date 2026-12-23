@@ -23,7 +23,7 @@ Aplicación de escritorio, sencilla y gratuita, para **aligerar PDFs** reduciend
 
 ## Uso
 
-1. Descarga el ejecutable de tu sistema desde la pestaña *Actions* (artefactos) o *Releases* del repositorio.
+1. Descarga el ejecutable de tu sistema desde *Releases* (Windows y Linux). En macOS, por ahora, ejecuta desde el código (ver abajo); el ejecutable de macOS llegará en una próxima versión.
 2. Ábrelo, añade o arrastra tus PDFs, elige el nivel y pulsa **Aligerar**.
 
 Aviso: los ejecutables no están firmados, por lo que Windows (SmartScreen) y macOS (Gatekeeper) pueden mostrar una advertencia la primera vez. En macOS, clic derecho → Abrir.

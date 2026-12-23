@@ -1,0 +1,42 @@
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04
+            name: linux
+          - os: macos-latest
+            name: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tkinter (Linux)
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+      - run: pip install -r requirements.txt
+      - name: Build
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PDFLite app.py
+      - name: Zip macOS app
+        if: matrix.name == 'macos'
+        run: cd dist && zip -r PDFLite-macos.zip PDFLite.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDFLite-${{ matrix.name }}
+          path: |
+            dist/PDFLite.exe
+            dist/PDFLite
+            dist/PDFLite-macos.zip
+          if-no-files-found: ignore

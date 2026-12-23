@@ -5,6 +5,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -13,10 +16,13 @@ jobs:
         include:
           - os: windows-latest
             name: windows
+            asset: PDFLite-windows-x64.exe
           - os: ubuntu-22.04
             name: linux
+            asset: PDFLite-linux-x64.tar.gz
           - os: macos-latest
             name: macos
+            asset: PDFLite-macos-arm64.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,14 +35,39 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Build
         run: pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PDFLite app.py
-      - name: Zip macOS app
-        if: matrix.name == 'macos'
-        run: cd dist && zip -r PDFLite-macos.zip PDFLite.app
+      - name: Package
+        shell: bash
+        run: |
+          mkdir out
+          case "${{ matrix.name }}" in
+            windows) cp dist/PDFLite.exe "out/${{ matrix.asset }}" ;;
+            linux)   tar czf "out/${{ matrix.asset }}" -C dist PDFLite ;;
+            macos)   (cd dist && zip -r "../out/${{ matrix.asset }}" PDFLite.app) ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: PDFLite-${{ matrix.name }}
-          path: |
-            dist/PDFLite.exe
-            dist/PDFLite
-            dist/PDFLite-macos.zip
-          if-no-files-found: ignore
+          path: out/${{ matrix.asset }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Crear release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PDF Lite ${GITHUB_REF_NAME#v}" \
+            --notes "Ejecutables de PDF Lite (licencia AGPL-3.0 o posterior, sin firmar).
+          - **Windows:** PDFLite-windows-x64.exe. Si SmartScreen avisa: Más información, Ejecutar de todos modos.
+          - **Linux:** descomprime con tar xzf PDFLite-linux-x64.tar.gz y ejecuta ./PDFLite
+          - **macOS (Apple Silicon):** descomprime el zip; clic derecho en PDFLite.app, Abrir."

@@ -23,6 +23,9 @@ jobs:
           - os: macos-latest
             name: macos
             asset: PDFLite-macos-arm64.zip
+          - os: macos-15-intel
+            name: macos-intel
+            asset: PDFLite-macos-intel.zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -43,7 +46,7 @@ jobs:
           case "${{ matrix.name }}" in
             windows) cp dist/PDFLite.exe "out/${{ matrix.asset }}" ;;
             linux)   tar czf "out/${{ matrix.asset }}" -C dist PDFLite ;;
-            macos)   (cd dist && zip -r "../out/${{ matrix.asset }}" PDFLite.app) ;;
+            macos|macos-intel) (cd dist && zip -r "../out/${{ matrix.asset }}" PDFLite.app) ;;
           esac
       - name: Instalador (Windows)
         if: matrix.name == 'windows'
@@ -82,4 +85,4 @@ jobs:
             --notes "Ejecutables de PDF Lite (licencia AGPL-3.0 o posterior, sin firmar).
           - **Windows:** PDFLite-setup-x64.exe (instalador) o PDFLite-windows-x64.exe (portable, sin instalar). Si SmartScreen avisa: Más información, Ejecutar de todos modos.
           - **Linux:** descomprime con tar xzf PDFLite-linux-x64.tar.gz y ejecuta ./PDFLite
-          - **macOS (Apple Silicon):** PDFLite-macos-arm64.zip; descomprime y clic derecho en PDFLite.app, Abrir."
+          - **macOS:** PDFLite-macos-arm64.zip (Apple Silicon: M1 o posterior) o PDFLite-macos-intel.zip (Intel); descomprime y clic derecho en PDFLite.app, Abrir."

@@ -20,11 +20,11 @@ jobs:
           - os: ubuntu-22.04
             name: linux
             asset: PDFLite-linux-x64.tar.gz
-          # macOS desactivado en v1.0.0 (cola de runners). Reactivar:
-          # - os: macos-latest
-          #   name: macos
-          #   asset: PDFLite-macos-arm64.zip
+          - os: macos-latest
+            name: macos
+            asset: PDFLite-macos-arm64.zip
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -82,4 +82,4 @@ jobs:
             --notes "Ejecutables de PDF Lite (licencia AGPL-3.0 o posterior, sin firmar).
           - **Windows:** PDFLite-setup-x64.exe (instalador) o PDFLite-windows-x64.exe (portable, sin instalar). Si SmartScreen avisa: Más información, Ejecutar de todos modos.
           - **Linux:** descomprime con tar xzf PDFLite-linux-x64.tar.gz y ejecuta ./PDFLite
-          - **macOS:** aún sin ejecutable; ejecuta desde el código (ver README)."
+          - **macOS (Apple Silicon):** PDFLite-macos-arm64.zip; descomprime y clic derecho en PDFLite.app, Abrir."

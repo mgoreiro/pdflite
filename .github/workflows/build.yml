@@ -99,4 +99,4 @@ jobs:
             --notes "Ejecutables de PDF Lite (licencia AGPL-3.0 o posterior, sin firmar).
           - **Windows:** PDFLite-setup-x64.exe (instalador) o PDFLite-windows-x64.exe (portable, sin instalar). Si SmartScreen avisa: Más información, Ejecutar de todos modos.
           - **Linux:** descomprime con tar xzf PDFLite-linux-x64.tar.gz y ejecuta ./PDFLite
-          - **macOS:** PDFLite-macos-intel.zip (Intel) o PDFLite-macos-arm64.zip (Apple Silicon, M1 o posterior; si aún no aparece, se añadirá en cuanto GitHub tenga capacidad). Descomprime y clic derecho en PDFLite.app, Abrir."
+          - **macOS:** PDFLite-macos-intel.zip (Intel) o PDFLite-macos-arm64.zip (Apple Silicon, M1 o posterior). Descomprime y clic derecho en PDFLite.app, Abrir."

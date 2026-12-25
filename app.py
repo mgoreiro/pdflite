@@ -21,7 +21,7 @@ except Exception:  # noqa: BLE001
     HAS_DND = False
 
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 HELP_TEXT = f"""PDF Lite {VERSION}
 
 CÓMO SE USA

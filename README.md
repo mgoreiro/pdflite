@@ -18,6 +18,7 @@ Aplicación de escritorio, sencilla y gratuita, para **aligerar PDFs** reduciend
 - No modifica nunca el original: guarda `nombre_ligero.pdf` junto a él o en la carpeta que elijas.
 - Si no consigue reducir un PDF, conserva el original.
 - Botón de ayuda integrado (también con **F1**).
+- **Avisa de nuevas versiones**: al arrancar consulta en GitHub si hay una release más reciente y te ofrece actualizar (en Windows descarga y ejecuta el instalador; en Linux y macOS abre la página de descarga). Solo hace una petición de lectura a la API pública de GitHub y no envía datos tuyos. También está el botón **Buscar actualizaciones**.
 - Botón **Acerca de** con el autor, la versión, la licencia y las licencias de los componentes de terceros.
 
 > El ahorro depende del PDF: con muchas imágenes grandes puede superar el 90 %; con un PDF ya optimizado o casi solo texto será pequeño.
@@ -54,6 +55,7 @@ pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PD
 |---|---|
 | `app.py` | Interfaz gráfica (Tkinter), ayuda y «Acerca de» |
 | `compressor.py` | Motor de compresión (PyMuPDF) |
+| `updater.py` | Comprobación de actualizaciones (API de releases de GitHub) |
 | `installer.iss` | Instalador de Windows (Inno Setup) |
 | `assets/` | Iconos de la aplicación (`icon.png`, `icon.ico`, `icon.icns`) |
 | `tools/make_icons.py` | Genera los iconos (requiere Pillow) |

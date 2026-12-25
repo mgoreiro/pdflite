@@ -11,6 +11,7 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from compressor import PRESETS, compress, default_output
+import updater
 
 try:  # arrastrar y soltar (opcional)
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -41,6 +42,9 @@ NOTAS
 • Si un PDF ya está optimizado o es casi solo texto, el ahorro será pequeño. Si no se consigue reducir, se conserva el original.
 • Los PDFs protegidos con contraseña no se pueden procesar.
 • Teclas: F1 abre esta ayuda.
+
+ACTUALIZACIONES
+Al arrancar se comprueba en GitHub si hay una versión nueva y se te ofrece instalarla. También puedes pulsar «Buscar actualizaciones». No se envían datos personales.
 
 Autor, licencias y componentes de terceros: botón «Acerca de».
 """
@@ -97,7 +101,7 @@ class App(_Base):
         super().__init__()
         self.title("PDF Lite – aligerar PDFs")
         self.geometry("720x480")
-        self.minsize(600, 400)
+        self.minsize(660, 400)
         try:
             self._icon = tk.PhotoImage(file=resource("assets", "icon.png"))
             self.iconphoto(True, self._icon)
@@ -109,6 +113,7 @@ class App(_Base):
         self.preset = tk.StringVar(value="Media (recomendada)")
         self._build()
         self.after(100, self._poll)
+        self.after(1500, lambda: self.check_updates(silent=True))
         if HAS_DND:
             for w in (self, self.tree):
                 w.drop_target_register(DND_FILES)
@@ -126,6 +131,8 @@ class App(_Base):
         ttk.Button(top, text="Quitar selección", command=self.remove).pack(side="left", padx=6)
         ttk.Button(top, text="Vaciar", command=self.clear).pack(side="left")
         ttk.Button(top, text="Acerca de", command=self.about).pack(side="right", padx=(6, 0))
+        ttk.Button(top, text="Buscar actualizaciones",
+                   command=lambda: self.check_updates(silent=False)).pack(side="right", padx=(6, 0))
         ttk.Button(top, text="Ayuda (F1)", command=self.help).pack(side="right")
         self.bind("<F1>", lambda e: self.help())
 
@@ -244,11 +251,56 @@ class App(_Base):
                 self.q.put(("err", p, str(e)))
         self.q.put(("done", None, None))
 
+    # --- Actualizaciones -------------------------------------------------
+    def check_updates(self, silent: bool):
+        def work():
+            self.q.put(("upd", silent, updater.check_latest(VERSION)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _offer_update(self, silent: bool, info):
+        if info is None:
+            if not silent:
+                messagebox.showinfo("Actualizaciones",
+                                    f"Ya tienes la última versión ({VERSION}), o no se pudo "
+                                    "consultar GitHub (¿sin conexión?).", parent=self)
+            return
+        notes = info.notes.strip()
+        if len(notes) > 600:
+            notes = notes[:600] + "…"
+        if updater.can_self_update() and info.installer_url:
+            q = (f"Hay una versión nueva de PDF Lite: {info.version} (tienes la {VERSION}).\n\n"
+                 f"{notes}\n\n¿Descargar e instalar ahora? La aplicación se cerrará para "
+                 "ejecutar el instalador.")
+            if messagebox.askyesno("Actualización disponible", q, parent=self):
+                self.status.configure(text="Descargando actualización…")
+                threading.Thread(target=self._download, args=(info.installer_url,), daemon=True).start()
+        else:
+            q = (f"Hay una versión nueva de PDF Lite: {info.version} (tienes la {VERSION}).\n\n"
+                 f"{notes}\n\n¿Abrir la página de descarga?")
+            if messagebox.askyesno("Actualización disponible", q, parent=self):
+                webbrowser.open(info.page_url)
+
+    def _download(self, url: str):
+        try:
+            self.q.put(("dl", updater.download_installer(url), None))
+        except Exception as e:  # noqa: BLE001
+            self.q.put(("dlerr", str(e), None))
+
     def _poll(self):
         try:
             while True:
                 kind, p, data = self.q.get_nowait()
-                if kind == "ok":
+                if kind == "upd":
+                    self._offer_update(p, data)
+                elif kind == "dl":
+                    updater.launch_installer(p)
+                    self.destroy()
+                    return
+                elif kind == "dlerr":
+                    self.status.configure(text="Listo.")
+                    messagebox.showerror("Actualizaciones",
+                                         f"No se pudo descargar la actualización:\n{p}", parent=self)
+                elif kind == "ok":
                     self.tree.item(p, values=(os.path.basename(p), fmt(data.size_before),
                                               fmt(data.size_after), f"{data.saved_pct:.0f}%"))
                     self.bar.step(1)

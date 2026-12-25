@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      upload_arm64_to_tag:
+        description: 'Etiqueta de una release existente a la que añadir PDFLite-macos-arm64.zip (opcional)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -66,7 +71,7 @@ jobs:
           path: out/*
 
   release:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.upload_arm64_to_tag != '') }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -76,7 +81,15 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Añadir macOS Apple Silicon a una release existente
+        if: ${{ inputs.upload_arm64_to_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f out/PDFLite-macos-arm64.zip
+          gh release upload "${{ inputs.upload_arm64_to_tag }}" out/PDFLite-macos-arm64.zip --clobber --repo "$GITHUB_REPOSITORY"
       - name: Crear release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

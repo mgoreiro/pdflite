@@ -27,7 +27,7 @@ jobs:
             name: macos-intel
             asset: PDFLite-macos-intel.zip
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,7 +36,7 @@ jobs:
       - name: Tkinter (Linux)
         if: matrix.name == 'linux'
         run: sudo apt-get update && sudo apt-get install -y python3-tk
-      - run: pip install -r requirements.txt
+      - run: pip install --only-binary=:all: -r requirements.txt
       - name: Build
         run: pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PDFLite app.py
       - name: Package

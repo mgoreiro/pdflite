@@ -23,7 +23,7 @@ Aplicación de escritorio, sencilla y gratuita, para **aligerar PDFs** reduciend
 
 ## Uso
 
-1. Descarga el ejecutable de tu sistema desde *Releases*: en Windows, el instalador PDFLite-setup-x64.exe o el portable PDFLite-windows-x64.exe; en Linux, PDFLite-linux-x64.tar.gz. En macOS, por ahora, ejecuta desde el código (ver abajo); el ejecutable de macOS llegará en una próxima versión.
+1. Descarga el ejecutable de tu sistema desde *Releases*: en Windows, el instalador PDFLite-setup-x64.exe o el portable PDFLite-windows-x64.exe; en Linux, PDFLite-linux-x64.tar.gz. en macOS, PDFLite-macos-arm64.zip (Apple Silicon, M1 o posterior) o PDFLite-macos-intel.zip (Intel).
 2. Ábrelo, añade o arrastra tus PDFs, elige el nivel y pulsa **Aligerar**.
 
 Aviso: los ejecutables no están firmados, por lo que Windows (SmartScreen) y macOS (Gatekeeper) pueden mostrar una advertencia la primera vez. En macOS, clic derecho → Abrir.

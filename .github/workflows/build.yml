@@ -20,7 +20,7 @@ jobs:
           - os: ubuntu-22.04
             name: linux
             asset: PDFLite-linux-x64.tar.gz
-          - os: macos-14
+          - os: macos-latest
             name: macos
             asset: PDFLite-macos-arm64.zip
           - os: macos-15-intel

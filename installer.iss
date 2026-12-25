@@ -24,6 +24,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=LICENSE
+SetupIconFile=assets\icon.ico
 OutputDir=installer_out
 OutputBaseFilename=PDFLite-setup-x64-{#MyAppVersion}
 Compression=lzma2/max

@@ -18,6 +18,7 @@ Aplicación de escritorio, sencilla y gratuita, para **aligerar PDFs** reduciend
 - No modifica nunca el original: guarda `nombre_ligero.pdf` junto a él o en la carpeta que elijas.
 - Si no consigue reducir un PDF, conserva el original.
 - Botón de ayuda integrado (también con **F1**).
+- Botón **Acerca de** con el autor, la versión, la licencia y las licencias de los componentes de terceros.
 
 > El ahorro depende del PDF: con muchas imágenes grandes puede superar el 90 %; con un PDF ya optimizado o casi solo texto será pequeño.
 
@@ -51,13 +52,30 @@ pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PD
 
 | Archivo | Contenido |
 |---|---|
-| `app.py` | Interfaz gráfica (Tkinter) y ayuda |
+| `app.py` | Interfaz gráfica (Tkinter), ayuda y «Acerca de» |
 | `compressor.py` | Motor de compresión (PyMuPDF) |
+| `installer.iss` | Instalador de Windows (Inno Setup) |
+| `assets/` | Iconos de la aplicación (`icon.png`, `icon.ico`, `icon.icns`) |
+| `tools/make_icons.py` | Genera los iconos (requiere Pillow) |
 | `requirements.txt` | Dependencias |
 | `.github/workflows/build.yml` | Compilación multiplataforma |
+| `LICENSE`, `THIRD_PARTY_LICENSES.md` | Licencia del proyecto y de los componentes de terceros |
 
 ## Licencia
 
 © 2026 Miguel González Oreiro &lt;mgoreiro@gmail.com&gt;
 
-Software libre bajo la licencia **GNU Affero General Public License v3.0 o posterior** (ver [LICENSE](LICENSE)). Se eligió AGPL porque PyMuPDF, que realiza la compresión, es AGPL-3.0. Las licencias de las dependencias están en [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+PDF Lite es software libre bajo la licencia **GNU Affero General Public License v3.0 o posterior** (AGPL-3.0-or-later). Puedes usarlo, estudiarlo, modificarlo y redistribuirlo según sus términos; el texto completo está en [LICENSE](LICENSE). Se ofrece **sin ninguna garantía**.
+
+Se eligió AGPL porque PyMuPDF, que realiza la compresión, es AGPL-3.0: cualquier programa que lo incluya debe publicarse bajo esa licencia.
+
+### Componentes de terceros
+
+| Componente | Licencia |
+|---|---|
+| PyMuPDF (incluye MuPDF) | GNU AGPL-3.0 |
+| tkinterdnd2 (incluye TkDND) | MIT |
+| Python y Tcl/Tk | PSF y licencia tipo BSD |
+| PyInstaller (cargador en los ejecutables) | GPL-2.0 con excepción para programas empaquetados |
+
+Detalles y herramientas de desarrollo en [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Esta información también está dentro de la aplicación, en el botón **Acerca de**.

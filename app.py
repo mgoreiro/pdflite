@@ -4,8 +4,10 @@
 """Interfaz gráfica para aligerar PDFs (Windows / Linux / macOS)."""
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from compressor import PRESETS, compress, default_output
@@ -19,7 +21,7 @@ except Exception:  # noqa: BLE001
     HAS_DND = False
 
 
-VERSION = "1.0.0"
+VERSION = "1.0.2"
 HELP_TEXT = f"""PDF Lite {VERSION}
 
 CÓMO SE USA
@@ -40,11 +42,47 @@ NOTAS
 • Los PDFs protegidos con contraseña no se pueden procesar.
 • Teclas: F1 abre esta ayuda.
 
-ACERCA DE
-© 2026 Miguel González Oreiro <mgoreiro@gmail.com>
-Software libre bajo licencia GNU AGPL-3.0 o posterior.
-Usa PyMuPDF (AGPL-3.0) y tkinterdnd2 (MIT).
+Autor, licencias y componentes de terceros: botón «Acerca de».
 """
+
+REPO_URL = "https://github.com/mgoreiro/pdflite"
+
+
+def _ver(module: str, attr: str = "__version__") -> str:
+    try:
+        return str(getattr(__import__(module), attr))
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def about_text() -> str:
+    return f"""PDF Lite {VERSION}
+Aligera PDFs reduciendo el tamaño de sus imágenes.
+
+AUTOR
+Miguel González Oreiro <mgoreiro@gmail.com>
+© 2026
+
+LICENCIA
+PDF Lite es software libre, distribuido bajo la licencia GNU Affero General Public License versión 3 o posterior (AGPL-3.0-or-later). Puedes usarlo, estudiarlo, modificarlo y redistribuirlo según los términos de esa licencia. El programa se ofrece SIN NINGUNA GARANTÍA.
+
+Texto completo de la licencia: https://www.gnu.org/licenses/agpl-3.0.html
+Código fuente: {REPO_URL}
+
+COMPONENTES DE TERCEROS
+• PyMuPDF {_ver("pymupdf")} (incluye MuPDF) — GNU AGPL-3.0. Realiza la lectura y compresión de los PDFs. Es el motivo por el que PDF Lite se publica bajo AGPL-3.0. https://github.com/pymupdf/PyMuPDF
+• tkinterdnd2 {_ver("tkinterdnd2")} (incluye TkDND) — Licencia MIT. Permite arrastrar y soltar archivos. https://github.com/Eliav2/tkinterdnd2
+• Python y Tcl/Tk — Licencia PSF y licencia tipo BSD de Tcl/Tk. Intérprete e interfaz gráfica.
+• PyInstaller — GPL-2.0 con excepción que permite distribuir programas empaquetados bajo otra licencia. Solo se usó para generar los ejecutables. https://pyinstaller.org
+
+Los avisos completos de estas licencias figuran en el archivo THIRD_PARTY_LICENSES.md del repositorio y del instalador.
+"""
+
+
+def resource(*parts: str) -> str:
+    """Ruta a un recurso, tanto desde el código como dentro del ejecutable."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
 
 
 def fmt(n: int) -> str:
@@ -60,6 +98,11 @@ class App(_Base):
         self.title("PDF Lite – aligerar PDFs")
         self.geometry("720x480")
         self.minsize(600, 400)
+        try:
+            self._icon = tk.PhotoImage(file=resource("assets", "icon.png"))
+            self.iconphoto(True, self._icon)
+        except Exception:  # noqa: BLE001
+            pass
         self.files: list[str] = []
         self.q: queue.Queue = queue.Queue()
         self.outdir = tk.StringVar(value="")
@@ -82,6 +125,7 @@ class App(_Base):
         ttk.Button(top, text="Añadir PDFs…", command=self.add).pack(side="left")
         ttk.Button(top, text="Quitar selección", command=self.remove).pack(side="left", padx=6)
         ttk.Button(top, text="Vaciar", command=self.clear).pack(side="left")
+        ttk.Button(top, text="Acerca de", command=self.about).pack(side="right", padx=(6, 0))
         ttk.Button(top, text="Ayuda (F1)", command=self.help).pack(side="right")
         self.bind("<F1>", lambda e: self.help())
 
@@ -120,6 +164,33 @@ class App(_Base):
         txt = tk.Text(win, wrap="word", padx=12, pady=10, relief="flat")
         txt.pack(fill="both", expand=True)
         txt.insert("1.0", HELP_TEXT)
+        txt.configure(state="disabled")
+        ttk.Button(win, text="Cerrar", command=win.destroy).pack(pady=8)
+
+    def about(self):
+        win = tk.Toplevel(self)
+        win.title("Acerca de PDF Lite")
+        win.geometry("640x560")
+        win.transient(self)
+        txt = tk.Text(win, wrap="word", padx=12, pady=10, relief="flat")
+        txt.pack(fill="both", expand=True)
+        txt.insert("1.0", about_text())
+        # Las URL se abren en el navegador al hacer clic.
+        txt.tag_configure("link", foreground="#0b57d0", underline=True)
+        start = "1.0"
+        while True:
+            pos = txt.search("https://", start, stopindex="end")
+            if not pos:
+                break
+            end = txt.search(r"[\s)]", pos, stopindex="end", regexp=True) or "end"
+            url = txt.get(pos, end).rstrip(".,")
+            tag = f"url{pos}"
+            txt.tag_add("link", pos, end)
+            txt.tag_add(tag, pos, end)
+            txt.tag_bind(tag, "<Button-1>", lambda e, u=url: webbrowser.open(u))
+            txt.tag_bind(tag, "<Enter>", lambda e: txt.configure(cursor="hand2"))
+            txt.tag_bind(tag, "<Leave>", lambda e: txt.configure(cursor=""))
+            start = end
         txt.configure(state="disabled")
         ttk.Button(win, text="Cerrar", command=win.destroy).pack(pady=8)
 

@@ -22,15 +22,23 @@ jobs:
           - os: windows-latest
             name: windows
             asset: PDFLite-windows-x64.exe
+            icon: assets/icon.ico
+            sep: ';'
           - os: ubuntu-22.04
             name: linux
             asset: PDFLite-linux-x64.tar.gz
+            icon: ''
+            sep: ':'
           - os: macos-latest
             name: macos
             asset: PDFLite-macos-arm64.zip
+            icon: assets/icon.icns
+            sep: ':'
           - os: macos-15-intel
             name: macos-intel
             asset: PDFLite-macos-intel.zip
+            icon: assets/icon.icns
+            sep: ':'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -44,7 +52,13 @@ jobs:
       - name: Dependencias
         run: pip install --only-binary ':all:' -r requirements.txt
       - name: Build
-        run: pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --name PDFLite app.py
+        shell: bash
+        run: |
+          ICON=()
+          if [ -n '${{ matrix.icon }}' ]; then ICON=(--icon '${{ matrix.icon }}'); fi
+          pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 \
+            "${ICON[@]}" --add-data 'assets/icon.png${{ matrix.sep }}assets' \
+            --name PDFLite app.py
       - name: Package
         shell: bash
         run: |

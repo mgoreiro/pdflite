@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       upload_arm64_to_tag:
-        description: 'Etiqueta de una release existente a la que añadir PDFLite-macos-arm64.zip (opcional)'
+        description: 'Etiqueta de una release existente a la que añadir los archivos de macOS Apple Silicon (opcional)'
         required: false
         default: ''
 
@@ -25,26 +25,22 @@ jobs:
         include:
           - os: windows-latest
             name: windows
-            asset: PDFLite-windows-x64.exe
             icon: assets/icon.ico
             sep: ';'
           - os: ubuntu-22.04
             name: linux
-            asset: PDFLite-linux-x64.tar.gz
             icon: ''
             sep: ':'
           - os: macos-latest
             name: macos
-            asset: PDFLite-macos-arm64.zip
             icon: assets/icon.icns
             sep: ':'
           - os: macos-15-intel
             name: macos-intel
-            asset: PDFLite-macos-intel.zip
             icon: assets/icon.icns
             sep: ':'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,28 +50,57 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: echo "__version__ = \"${GITHUB_REF_NAME#v}\"" > _version.py
-      - name: Tkinter (Linux)
+      - name: Tkinter y pantalla virtual (Linux)
         if: matrix.name == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y python3-tk
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
       - name: Dependencias
         run: pip install --only-binary ':all:' -r requirements.txt
+
       - name: Build
         shell: bash
         run: |
           ICON=()
           if [ -n '${{ matrix.icon }}' ]; then ICON=(--icon '${{ matrix.icon }}'); fi
-          pyinstaller --noconfirm --onefile --windowed --collect-all tkinterdnd2 --collect-all sv_ttk \
-            "${ICON[@]}" --add-data 'assets/icon.png${{ matrix.sep }}assets' \
-            --name PDFLite app.py
+          COMMON=(--noconfirm --windowed --collect-all tkinterdnd2 --collect-all sv_ttk
+                  "${ICON[@]}" --add-data 'assets/icon.png${{ matrix.sep }}assets' --name PDFLite)
+          if [ '${{ matrix.name }}' = 'windows' ]; then
+            # Portable: un solo .exe. Instalador: carpeta (arranca mucho más rápido).
+            pyinstaller "${COMMON[@]}" --onefile --distpath dist app.py
+            pyinstaller "${COMMON[@]}" --onedir --distpath dist_dir app.py
+          else
+            pyinstaller "${COMMON[@]}" --onedir --distpath dist app.py
+          fi
+
+      - name: Autocomprobación del binario (ventana, tema y procesos hijo)
+        shell: bash
+        run: |
+          case "${{ matrix.name }}" in
+            windows)
+              python tools/run_selftest.py dist/PDFLite.exe
+              python tools/run_selftest.py dist_dir/PDFLite/PDFLite.exe ;;
+            linux)
+              xvfb-run -a python tools/run_selftest.py dist/PDFLite/PDFLite ;;
+            macos|macos-intel)
+              python tools/run_selftest.py dist/PDFLite.app/Contents/MacOS/PDFLite ;;
+          esac
+
       - name: Package
         shell: bash
         run: |
           mkdir out
+          V="${GITHUB_REF_NAME#v}"; if [ "$GITHUB_REF_TYPE" != "tag" ]; then V="0.0.0-dev"; fi
           case "${{ matrix.name }}" in
-            windows) cp dist/PDFLite.exe "out/${{ matrix.asset }}" ;;
-            linux)   tar czf "out/${{ matrix.asset }}" -C dist PDFLite ;;
-            macos|macos-intel) (cd dist && zip -r "../out/${{ matrix.asset }}" PDFLite.app) ;;
+            windows) cp dist/PDFLite.exe out/PDFLite-windows-x64.exe ;;
+            linux)
+              tar czf out/PDFLite-linux-x64.tar.gz -C dist PDFLite
+              bash tools/make_deb.sh dist/PDFLite out/PDFLite-linux-amd64.deb "$V" ;;
+            macos|macos-intel)
+              if [ '${{ matrix.name }}' = 'macos' ]; then A=arm64; else A=intel; fi
+              ditto -c -k --keepParent dist/PDFLite.app "out/PDFLite-macos-$A.zip"
+              mkdir dmg_src && cp -R dist/PDFLite.app dmg_src/ && ln -s /Applications dmg_src/Applications
+              hdiutil create -volname "PDF Lite" -srcfolder dmg_src -ov -format UDZO "out/PDFLite-macos-$A.dmg" ;;
           esac
+
       - name: Instalador (Windows)
         if: matrix.name == 'windows'
         shell: pwsh
@@ -111,13 +136,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          tag="${{ inputs.upload_arm64_to_tag }}"
           test -f out/PDFLite-macos-arm64.zip
-          gh release upload "${{ inputs.upload_arm64_to_tag }}" out/PDFLite-macos-arm64.zip --clobber --repo "$GITHUB_REPOSITORY"
+          # Mantiene SHA256SUMS al día: quita las líneas viejas de arm64 y añade las nuevas.
+          mkdir sums
+          if gh release download "$tag" -p SHA256SUMS -D sums --repo "$GITHUB_REPOSITORY"; then
+            grep -v 'macos-arm64' sums/SHA256SUMS > sums/new || true
+          else
+            : > sums/new
+          fi
+          (cd out && sha256sum PDFLite-macos-arm64.zip PDFLite-macos-arm64.dmg) >> sums/new
+          mv sums/new sums/SHA256SUMS
+          gh release upload "$tag" out/PDFLite-macos-arm64.zip out/PDFLite-macos-arm64.dmg sums/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
       - name: Crear release
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 tools/make_manifests.py "${GITHUB_REF_NAME#v}" out
+          (cd out && sha256sum * > SHA256SUMS)
           bash tools/release_notes.sh "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" out/* \
             --repo "$GITHUB_REPOSITORY" \

@@ -87,7 +87,7 @@ TEXT = {
         "btn_estimate": "Estimar tamaños",
         "status_ready": "Añade PDFs para empezar.",
         "status_count": "{n} archivo(s) en la lista.",
-        "status_working": "Procesando {i} de {n}…",
+        "status_working": "Procesando… {done} de {n} listos",
         "status_cancelling": "Cancelando al terminar el archivo actual…",
         "status_cancelled": "Cancelado. {n} archivo(s) procesados: {before} → {after} ({pct:.0f} %).",
         "status_done": "Listo. {n} archivo(s): {before} → {after} (−{pct:.0f} %).",
@@ -114,16 +114,47 @@ TEXT = {
         "upd_available": "Actualización disponible",
         "upd_downloading": "Descargando actualización…",
         "upd_dlerr": "No se pudo descargar la actualización:\n{err}",
+        "col_kind": "Tipo",
+        "col_level": "Nivel",
+        "kind_scan": "Escaneado",
+        "kind_text": "Texto",
+        "kind_mixed": "Mixto",
+        "level_default": "Predeterminado",
+        "ctx_open": "Abrir PDF",
+        "ctx_show": "Mostrar en la carpeta",
+        "ctx_level": "Nivel de este archivo",
+        "ctx_remove": "Quitar de la lista",
+        "btn_preview": "Vista previa",
+        "btn_open_folder": "Abrir carpeta",
+        "menu_profiles": "Perfiles",
+        "profile_save": "Guardar los ajustes actuales como perfil…",
+        "profile_delete": "Borrar perfil",
+        "profile_none": "(sin perfiles guardados)",
+        "profile_name_title": "Nuevo perfil",
+        "profile_name_prompt": "Nombre del perfil (se guarda el nivel, el tamaño máximo, las opciones y la carpeta):",
+        "prev_title": "Vista previa – {name}",
+        "prev_page": "Página",
+        "prev_level": "Nivel",
+        "prev_orig": "Original",
+        "prev_new": "Aligerado",
+        "prev_loading": "Generando vista previa…",
+        "prev_sizes": "Esta página sola: {a} → {b}",
+        "prev_error": "No se pudo generar la vista previa: {err}",
+        "warn_scan": "Hay documentos escaneados en la lista y el nivel «{level}» puede dejar el texto poco legible.\n\n¿Continuar de todos modos?",
+        "diag_copy": "Copiar diagnóstico",
+        "diag_copied": "Diagnóstico copiado al portapapeles. Pégalo al reportar un problema.",
+        "diag_log": "Abrir carpeta del registro",
+        "unexpected": "Error inesperado. Detalles en el registro (Acerca de → Copiar diagnóstico).",
         "close": "Cerrar",
         "help_title": "Ayuda – PDF Lite",
         "about_title": "Acerca de PDF Lite",
         "help_text": """PDF Lite {version}
 
 CÓMO SE USA
-1. Añade PDFs con «Añadir PDFs…» o arrástralos a la ventana (también carpetas, con todo lo que contengan).
+1. Añade PDFs con «Añadir PDFs…» o arrástralos a la ventana (también carpetas, con todo lo que contengan). La columna «Tipo» indica si un PDF parece un escaneado, texto o mixto.
 2. Elige el nivel de compresión.
 3. Opcional: elige una carpeta de salida. Si no, el resultado se guarda junto al original como nombre_ligero.pdf.
-4. Pulsa «Aligerar». Puedes cancelar: se detiene al terminar el archivo en curso.
+4. Pulsa «Aligerar». Se procesan varios PDFs a la vez. Puedes cancelar en cualquier momento: se detiene al instante y no queda ningún archivo a medias.
 
 NIVELES
 • Baja: imágenes a 150 ppp, calidad 85. Casi sin pérdida visible.
@@ -133,7 +164,11 @@ NIVELES
 • Tamaño máximo: indicas un peso en MB y PDF Lite prueba los niveles, del más suave al más agresivo, hasta no superarlo. Si ni el más agresivo llega, guarda el más pequeño y te avisa.
 
 OPCIONES
+• Vista previa: muestra una página antes y después de aligerarla, con el nivel y la página que elijas.
 • Estimar tamaños: calcula cuánto pesaría el PDF seleccionado con cada nivel, sin guardar nada.
+• Clic derecho sobre un archivo: abrirlo, mostrarlo en su carpeta, quitarlo o darle un nivel distinto al general.
+• Perfiles (menú Ajustes): guarda y recupera combinaciones de nivel, opciones y carpeta, por ejemplo «Escaneos» o «Fotos».
+• Los escaneados pierden legibilidad antes que otros PDFs: con Alta o Extrema se te avisará.
 • Quitar metadatos: elimina autor, título, programa creador, etc.
 • Reemplazar el original: el PDF aligerado ocupa el lugar del original, que se guarda como nombre_original.pdf. Si no se consigue reducir, no se toca nada.
 • PDFs con contraseña: se te pedirá al añadirlos. El resultado conserva la protección.
@@ -142,7 +177,8 @@ NOTAS
 • Solo se reducen las imágenes y se limpia la estructura del PDF; el texto y los gráficos vectoriales no se alteran.
 • Si un PDF ya está optimizado o es casi solo texto, el ahorro será pequeño. Si no se consigue reducir, se conserva el original.
 • Tus ajustes (nivel, carpeta, idioma, tema…) se recuerdan entre sesiones.
-• Desde la línea de comandos o «Abrir con» puedes pasar PDFs a la aplicación. El instalador de Windows añade «Aligerar con PDF Lite» al menú contextual de los PDFs.
+• Solo hay una ventana: si abres otro PDF con «Abrir con», el menú contextual o la línea de comandos, se añade a la ventana ya abierta. El instalador de Windows añade «Aligerar con PDF Lite» al menú contextual de los PDFs.
+• Si algo falla: Acerca de → Copiar diagnóstico, y pega el texto al reportar el problema (se oculta tu carpeta personal).
 • Teclas: F1 abre esta ayuda.
 
 ACTUALIZACIONES
@@ -211,7 +247,7 @@ Los avisos completos de estas licencias figuran en el archivo THIRD_PARTY_LICENS
         "btn_estimate": "Estimate sizes",
         "status_ready": "Add PDFs to get started.",
         "status_count": "{n} file(s) in the list.",
-        "status_working": "Processing {i} of {n}…",
+        "status_working": "Processing… {done} of {n} done",
         "status_cancelling": "Cancelling after the current file…",
         "status_cancelled": "Cancelled. {n} file(s) processed: {before} → {after} ({pct:.0f}%).",
         "status_done": "Done. {n} file(s): {before} → {after} (−{pct:.0f}%).",
@@ -238,16 +274,47 @@ Los avisos completos de estas licencias figuran en el archivo THIRD_PARTY_LICENS
         "upd_available": "Update available",
         "upd_downloading": "Downloading update…",
         "upd_dlerr": "The update could not be downloaded:\n{err}",
+        "col_kind": "Type",
+        "col_level": "Level",
+        "kind_scan": "Scan",
+        "kind_text": "Text",
+        "kind_mixed": "Mixed",
+        "level_default": "Default",
+        "ctx_open": "Open PDF",
+        "ctx_show": "Show in folder",
+        "ctx_level": "Level for this file",
+        "ctx_remove": "Remove from list",
+        "btn_preview": "Preview",
+        "btn_open_folder": "Open folder",
+        "menu_profiles": "Profiles",
+        "profile_save": "Save current settings as a profile…",
+        "profile_delete": "Delete profile",
+        "profile_none": "(no saved profiles)",
+        "profile_name_title": "New profile",
+        "profile_name_prompt": "Profile name (saves the level, maximum size, options and folder):",
+        "prev_title": "Preview – {name}",
+        "prev_page": "Page",
+        "prev_level": "Level",
+        "prev_orig": "Original",
+        "prev_new": "Shrunk",
+        "prev_loading": "Generating preview…",
+        "prev_sizes": "This page alone: {a} → {b}",
+        "prev_error": "The preview could not be generated: {err}",
+        "warn_scan": "The list contains scanned documents and the “{level}” level may make the text hard to read.\n\nContinue anyway?",
+        "diag_copy": "Copy diagnostics",
+        "diag_copied": "Diagnostics copied to the clipboard. Paste them when reporting a problem.",
+        "diag_log": "Open log folder",
+        "unexpected": "Unexpected error. Details are in the log (About → Copy diagnostics).",
         "close": "Close",
         "help_title": "Help – PDF Lite",
         "about_title": "About PDF Lite",
         "help_text": """PDF Lite {version}
 
 HOW TO USE
-1. Add PDFs with “Add PDFs…” or drag them onto the window (folders too, with everything inside).
+1. Add PDFs with “Add PDFs…” or drag them onto the window (folders too, with everything inside). The “Type” column tells whether a PDF looks like a scan, text or mixed.
 2. Choose the compression level.
 3. Optional: choose an output folder. Otherwise the result is saved next to the original as name_ligero.pdf.
-4. Click “Shrink”. You can cancel: it stops after the current file.
+4. Click “Shrink”. Several PDFs are processed at once. You can cancel at any time: it stops instantly and leaves no half-written files.
 
 LEVELS
 • Low: images at 150 dpi, quality 85. Almost no visible loss.
@@ -257,7 +324,11 @@ LEVELS
 • Maximum size: enter a size in MB and PDF Lite tries the levels, from gentlest to most aggressive, until the file fits. If even the most aggressive does not reach it, it keeps the smallest result and tells you.
 
 OPTIONS
+• Preview: shows a page before and after shrinking, with the level and page you choose.
 • Estimate sizes: calculates how big the selected PDF would be with each level, saving nothing.
+• Right-click a file: open it, show it in its folder, remove it, or give it a different level from the general one.
+• Profiles (Settings menu): save and recall combinations of level, options and folder, for example “Scans” or “Photos”.
+• Scans lose legibility sooner than other PDFs: you are warned when using High or Extreme.
 • Remove metadata: deletes author, title, creating program, etc.
 • Replace the original: the shrunk PDF takes the original's place, which is kept as name_original.pdf. If it cannot be made smaller, nothing is touched.
 • Password-protected PDFs: you are asked for the password when adding them. The result stays protected.
@@ -266,7 +337,8 @@ NOTES
 • Only images are reduced and the PDF structure is cleaned up; text and vector graphics are not altered.
 • If a PDF is already optimised or is almost only text, savings will be small. If it cannot be reduced, the original is kept.
 • Your settings (level, folder, language, theme…) are remembered between sessions.
-• You can pass PDFs to the app from the command line or with “Open with”. The Windows installer adds “Shrink with PDF Lite” to the PDF context menu.
+• There is only one window: if you open another PDF with “Open with”, the context menu or the command line, it is added to the window already open. The Windows installer adds “Shrink with PDF Lite” to the PDF context menu.
+• If something fails: About → Copy diagnostics, and paste the text when reporting the problem (your home folder is hidden).
 • Keys: F1 opens this help.
 
 UPDATES

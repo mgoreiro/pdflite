@@ -2,7 +2,7 @@
 ; Copyright (C) 2026 Miguel González Oreiro <mgoreiro@gmail.com>
 ; SPDX-License-Identifier: AGPL-3.0-or-later
 ;
-; Compilar:  ISCC /DMyAppVersion=1.0.1 installer.iss   (requiere dist\PDFLite.exe)
+; Compilar:  ISCC /DMyAppVersion=1.0.1 installer.iss   (requiere la carpeta dist_dir\PDFLite generada por PyInstaller con --onedir)
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
@@ -60,7 +60,7 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFLite";
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFLite\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExe}"" ""%1"""; Tasks: contextmenu
 
 [Files]
-Source: "dist\{#MyAppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist_dir\PDFLite\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 

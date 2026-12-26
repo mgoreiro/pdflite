@@ -16,6 +16,7 @@ DEFAULTS = {
     "outdir": "",
     "strip_meta": False,
     "replace": False,
+    "profiles": {},        # nombre -> {preset, target_mb, strip_meta, replace, outdir}
 }
 
 

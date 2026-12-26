@@ -2,9 +2,12 @@
 # Copyright (C) 2026 Miguel González Oreiro
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Interfaz gráfica para aligerar PDFs (Windows / Linux / macOS)."""
+import base64
+import multiprocessing
 import os
 import queue
 import re
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -13,7 +16,10 @@ import webbrowser
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import compressor
+import diag
 import i18n
+import instance
+import jobs
 import settings
 import updater
 from _version import __version__ as VERSION
@@ -37,7 +43,9 @@ except Exception:  # noqa: BLE001
     darkdetect = None
 
 LEVELS = compressor.ORDER           # low, medium, high, extreme
-OK_COLOR, ERR_COLOR, WARN_COLOR = "#2e9e5b", "#d9534f", "#d98e04"
+OVERRIDES = [*LEVELS, "target"]
+OK_COLOR, ERR_COLOR, WARN_COLOR, RUN_COLOR = "#2e9e5b", "#d9534f", "#d98e04", "#4d8fd6"
+PROFILE_KEYS = ("preset", "target_mb", "strip_meta", "replace", "outdir")
 
 
 def _ver(module: str, attr: str = "__version__") -> str:
@@ -83,15 +91,42 @@ def collect_pdfs(paths) -> list[str]:
     return res
 
 
+def open_path(path: str) -> None:
+    """Abre un archivo o carpeta con el programa predeterminado del sistema."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+    except Exception as e:  # noqa: BLE001
+        diag.log.error("No se pudo abrir %s: %s", path, e)
+
+
+def reveal(path: str) -> None:
+    """Muestra el archivo seleccionado en el explorador del sistema."""
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    except Exception as e:  # noqa: BLE001
+        diag.log.error("No se pudo mostrar %s: %s", path, e)
+
+
 class App(_Base):
-    def __init__(self, paths=()):
+    def __init__(self, paths=(), server=None):
         super().__init__()
         self.cfg = settings.load()
+        self.server = server
         i18n.set_lang(self.cfg["lang"] or i18n.detect_lang())
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        w, h = min(840, sw - 40), min(660, sh - 130)      # deja sitio a la barra de tareas
+        w, h = min(860, sw - 40), min(680, sh - 130)      # deja sitio a la barra de tareas
         self.geometry(f"{w}x{h}+{(sw - w) // 2}+{max(10, (sh - h) // 2 - 30)}")
-        self.minsize(min(780, w), min(600, h))
+        self.minsize(min(800, w), min(620, h))
         try:
             self._icon = tk.PhotoImage(file=resource("assets", "icon.png"))
             self.iconphoto(True, self._icon)
@@ -100,14 +135,22 @@ class App(_Base):
             self._logo = None
 
         self.files: list[str] = []
-        self.rows: dict[str, tuple] = {}        # ruta -> (valores, etiqueta)
+        self.size0: dict[str, int] = {}          # tamaño original al añadir
+        self.kind: dict[str, str] = {}           # scan | text | mixed
+        self.override: dict[str, str] = {}       # nivel propio de un archivo
+        self.res: dict[str, tuple] = {}          # ruta -> (después, ahorro, etiqueta)
         self.passwords: dict[str, str] = {}
+        self.prog: dict[str, float] = {}
+        self.done = 0
+        self.last_out = ""
         self.q: queue.Queue = queue.Queue()
         self.cancel_ev = threading.Event()
         self.busy = False
+        self._prev = None
+        self._prev_token = 0
 
         c = self.cfg
-        self.v_preset = tk.StringVar(value=c["preset"] if c["preset"] in (*LEVELS, "target") else "medium")
+        self.v_preset = tk.StringVar(value=c["preset"] if c["preset"] in OVERRIDES else "medium")
         self.v_target = tk.StringVar(value=str(c["target_mb"]))
         self.v_outdir = tk.StringVar(value=c["outdir"])
         self.v_strip = tk.BooleanVar(value=c["strip_meta"])
@@ -123,6 +166,13 @@ class App(_Base):
         self.after(1500, lambda: self.check_updates(silent=True))
         if paths:
             self.add_paths(paths)
+
+    def report_callback_exception(self, exc, val, tb):
+        diag.log.error("Error en la interfaz", exc_info=(exc, val, tb))
+        try:
+            self.status.configure(text=t("unexpected"))
+        except Exception:  # noqa: BLE001
+            pass
 
     # --- tema y construcción ----------------------------------------------
     def _apply_theme(self):
@@ -172,35 +222,39 @@ class App(_Base):
         ttk.Button(bar, text=t("add"), style="Accent.TButton", command=self.add).pack(side="left")
         ttk.Button(bar, text=t("remove"), command=self.remove).pack(side="left", padx=8)
         ttk.Button(bar, text=t("clear"), command=self.clear).pack(side="left")
+        self.btn_est = ttk.Button(bar, text=t("btn_estimate"), command=self.estimate)
+        self.btn_est.pack(side="right")
+        self.btn_prev = ttk.Button(bar, text=t("btn_preview"), command=self.preview)
+        self.btn_prev.pack(side="right", padx=8)
 
         # Lista + zona de soltar
         box = ttk.Frame(self)
-        box.pack(fill="both", expand=True, **pad)
-        cols = ("file", "before", "after", "saving")
+        cols = ("file", "kind", "level", "before", "after", "saving")
         self.tree = ttk.Treeview(box, columns=cols, show="headings", selectmode="extended")
-        for c, key, w, anchor in (("file", "col_file", 360, "w"), ("before", "col_before", 90, "e"),
-                                  ("after", "col_after", 90, "e"), ("saving", "col_saving", 110, "e")):
+        for c, key, w, anchor in (("file", "col_file", 280, "w"), ("kind", "col_kind", 90, "w"),
+                                  ("level", "col_level", 100, "w"), ("before", "col_before", 80, "e"),
+                                  ("after", "col_after", 90, "e"), ("saving", "col_saving", 80, "e")):
             self.tree.heading(c, text=t(key))
             self.tree.column(c, width=w, anchor=anchor, stretch=(c == "file"))
         sb = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.tag_configure("ok", foreground=OK_COLOR)
-        self.tree.tag_configure("err", foreground=ERR_COLOR)
-        self.tree.tag_configure("warn", foreground=WARN_COLOR)
+        for tag, color in (("ok", OK_COLOR), ("err", ERR_COLOR), ("warn", WARN_COLOR), ("run", RUN_COLOR)):
+            self.tree.tag_configure(tag, foreground=color)
+        for ev in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
+            self.tree.bind(ev, self._context_menu)
         self.hint = ttk.Frame(box)
         ttk.Label(self.hint, text="⇩", font=self.f_title).pack()
         ttk.Label(self.hint, text=t("drop_hint"), font=self.f_big).pack(pady=(2, 0))
         ttk.Label(self.hint, text=t("drop_sub"), font=self.f_small).pack()
         for w in (self.hint, *self.hint.winfo_children()):
             w.bind("<Button-1>", lambda e: self.add())
-            w.configure(cursor="hand2") if isinstance(w, tk.Widget) else None
+            w.configure(cursor="hand2")
         self.dnd_widgets += [self.tree, self.hint, *self.hint.winfo_children()]
 
         # Opciones
         opts = ttk.LabelFrame(self, text=t("level_title"), padding=12)
-        opts.pack(fill="x", padx=18, pady=(10, 6))
         for i, lv in enumerate(LEVELS):
             ttk.Radiobutton(opts, text=t("level_" + lv), value=lv, variable=self.v_preset
                             ).grid(row=0, column=i, sticky="w", padx=(0, 16), pady=3)
@@ -226,22 +280,18 @@ class App(_Base):
 
         # Acción
         act = ttk.Frame(self)
-        act.pack(fill="x", pady=(6, 4), **pad)
         self.bar = ttk.Progressbar(act, mode="determinate")
         self.bar.pack(side="left", fill="x", expand=True)
-        self.btn_est = ttk.Button(act, text=t("btn_estimate"), command=self.estimate)
-        self.btn_est.pack(side="left", padx=(12, 0))
+        self.btn_folder = ttk.Button(act, text=t("btn_open_folder"), command=self.open_out)
+        self.btn_folder.pack(side="left", padx=(12, 0))
         self.btn_cancel = ttk.Button(act, text=t("btn_cancel"), command=self.cancel)
         self.btn_cancel.pack(side="left", padx=(8, 0))
         self.btn = ttk.Button(act, text=t("btn_run"), style="Accent.TButton", command=self.run)
         self.btn.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(self, font=self.f_small,
                                 text=t("status_count", n=len(self.files)) if self.files else t("status_ready"))
-        self.status.pack(fill="x", padx=18, pady=(0, 12))
 
         # La lista cede altura: lo de abajo se empaqueta primero y siempre queda visible.
-        for w in (opts, act, self.status, box):
-            w.pack_forget()
         self.status.pack(side="bottom", fill="x", padx=18, pady=(0, 12))
         act.pack(side="bottom", fill="x", pady=(6, 4), **pad)
         opts.pack(side="bottom", fill="x", padx=18, pady=(10, 6))
@@ -262,6 +312,8 @@ class App(_Base):
         for code in ("auto", "light", "dark"):
             tm.add_radiobutton(label=t("theme_" + code), value=code, variable=self.v_theme,
                                command=self._change_theme)
+        pm = tk.Menu(m, tearoff=False, postcommand=lambda: self._fill_profiles(pm))
+        m.add_cascade(label=t("menu_profiles"), menu=pm)
         m.add_cascade(label=t("menu_language"), menu=lm)
         m.add_cascade(label=t("menu_theme"), menu=tm)
         m.add_separator()
@@ -284,13 +336,73 @@ class App(_Base):
         self._apply_theme()
         self.after(20, self._rebuild)
 
+    # --- perfiles ------------------------------------------------------------------
+    def _fill_profiles(self, menu: tk.Menu):
+        menu.delete(0, "end")
+        profiles = self.cfg.get("profiles", {})
+        menu.add_command(label=t("profile_save"), command=self.save_profile)
+        menu.add_separator()
+        if not profiles:
+            menu.add_command(label=t("profile_none"), state="disabled")
+        for name in sorted(profiles):
+            menu.add_command(label=name, command=lambda n=name: self.apply_profile(n))
+        if profiles:
+            menu.add_separator()
+            dm = tk.Menu(menu, tearoff=False)
+            for name in sorted(profiles):
+                dm.add_command(label=name, command=lambda n=name: self.delete_profile(n))
+            menu.add_cascade(label=t("profile_delete"), menu=dm)
+
+    def _current_profile(self) -> dict:
+        try:
+            target = float(self.v_target.get().replace(",", "."))
+        except ValueError:
+            target = self.cfg["target_mb"]
+        return dict(preset=self.v_preset.get(), target_mb=target, strip_meta=self.v_strip.get(),
+                    replace=self.v_replace.get(), outdir=self.v_outdir.get().strip())
+
+    def save_profile(self):
+        name = simpledialog.askstring(t("profile_name_title"), t("profile_name_prompt"), parent=self)
+        if name and name.strip():
+            self.cfg.setdefault("profiles", {})[name.strip()[:40]] = self._current_profile()
+            settings.save(self.cfg)
+
+    def apply_profile(self, name: str):
+        p = self.cfg.get("profiles", {}).get(name)
+        if not p:
+            return
+        if p.get("preset") in OVERRIDES:
+            self.v_preset.set(p["preset"])
+        self.v_target.set(str(p.get("target_mb", 10.0)))
+        self.v_strip.set(bool(p.get("strip_meta", False)))
+        self.v_replace.set(bool(p.get("replace", False)))
+        self.v_outdir.set(str(p.get("outdir", "")))
+
+    def delete_profile(self, name: str):
+        self.cfg.get("profiles", {}).pop(name, None)
+        settings.save(self.cfg)
+
     # --- lista de archivos ---------------------------------------------------
+    def _level_text(self, p: str) -> str:
+        o = self.override.get(p)
+        return t("level_" + o).split(" · ")[0] if o else "—"
+
+    def _vals(self, p: str) -> tuple:
+        after, saving, _ = self.res.get(p, ("", "", ""))
+        kind = self.kind.get(p)
+        return (os.path.basename(p), t("kind_" + kind) if kind else "", self._level_text(p),
+                fmt(self.size0.get(p, 0)), after, saving)
+
+    def _refresh_row(self, p: str):
+        if self.tree.exists(p):
+            tag = self.res.get(p, ("", "", ""))[2]
+            self.tree.item(p, values=self._vals(p), tags=(tag,) if tag else ())
+
     def _refresh_rows(self):
         self.tree.delete(*self.tree.get_children())
         for p in self.files:
-            vals, tag = self.rows.get(p, (None, ()))
-            self.tree.insert("", "end", iid=p, values=vals or (os.path.basename(p), fmt(os.path.getsize(p)), "", ""),
-                             tags=tag)
+            self.tree.insert("", "end", iid=p, values=self._vals(p))
+            self._refresh_row(p)
         self._toggle_hint()
 
     def _toggle_hint(self):
@@ -307,15 +419,26 @@ class App(_Base):
         self.add_paths(filedialog.askopenfilenames(filetypes=[("PDF", "*.pdf")]))
 
     def add_paths(self, paths):
+        new = []
         for p in collect_pdfs(paths):
             if p in self.files or not self._unlock(p):
                 continue
             self.files.append(p)
-            vals = (os.path.basename(p), fmt(os.path.getsize(p)), "", "")
-            self.rows[p] = (vals, ())
-            self.tree.insert("", "end", iid=p, values=vals)
+            self.size0[p] = os.path.getsize(p)
+            self.tree.insert("", "end", iid=p, values=self._vals(p))
+            new.append(p)
         self._toggle_hint()
         self.status.configure(text=t("status_count", n=len(self.files)))
+        if new:
+            pw = {p: self.passwords.get(p) for p in new}
+            threading.Thread(target=self._analyze, args=(new, pw), daemon=True).start()
+
+    def _analyze(self, paths, pws):
+        for p in paths:
+            try:
+                self.q.put(("kind", p, compressor.analyze(p, pws.get(p))))
+            except Exception as e:  # noqa: BLE001 - ilegible: se informará al procesarlo
+                diag.log.info("No se pudo analizar %s: %s", p, e)
 
     def _unlock(self, p: str) -> bool:
         """Pide la contraseña si el PDF está protegido. False si el usuario desiste."""
@@ -335,16 +458,21 @@ class App(_Base):
             messagebox.showwarning(t("pw_title"), t("pw_wrong"), parent=self)
         return False
 
+    def _drop_file(self, p: str):
+        if p in self.files:
+            self.files.remove(p)
+        for d in (self.size0, self.kind, self.override, self.res, self.passwords, self.prog):
+            d.pop(p, None)
+
     def remove(self):
         for iid in self.tree.selection():
-            self.files.remove(iid)
-            self.rows.pop(iid, None)
+            self._drop_file(iid)
             self.tree.delete(iid)
         self._toggle_hint()
 
     def clear(self):
-        self.files.clear()
-        self.rows.clear()
+        for p in list(self.files):
+            self._drop_file(p)
         self.tree.delete(*self.tree.get_children())
         self._toggle_hint()
 
@@ -353,8 +481,43 @@ class App(_Base):
         if d:
             self.v_outdir.set(d)
 
+    def open_out(self):
+        if self.last_out and os.path.exists(self.last_out):
+            reveal(self.last_out)
+
+    # --- menú contextual de la lista --------------------------------------------
+    def _context_menu(self, event):
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return
+        if iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+        sel = list(self.tree.selection())
+        m = tk.Menu(self, tearoff=False)
+        m.add_command(label=t("ctx_open"), command=lambda: open_path(sel[0]))
+        m.add_command(label=t("ctx_show"), command=lambda: reveal(sel[0]))
+        lm = tk.Menu(m, tearoff=False)
+        cur = tk.StringVar(value=self.override.get(sel[0], ""))
+        lm.add_radiobutton(label=t("level_default"), value="", variable=cur,
+                           command=lambda: self._set_override(sel, ""))
+        for lv in OVERRIDES:
+            lm.add_radiobutton(label=t("level_" + lv), value=lv, variable=cur,
+                               command=lambda lv=lv: self._set_override(sel, lv))
+        m.add_cascade(label=t("ctx_level"), menu=lm)
+        m.add_separator()
+        m.add_command(label=t("ctx_remove"), command=self.remove)
+        m.tk_popup(event.x_root, event.y_root)
+
+    def _set_override(self, paths, level: str):
+        for p in paths:
+            if level:
+                self.override[p] = level
+            else:
+                self.override.pop(p, None)
+            self._refresh_row(p)
+
     # --- ayuda / acerca de ---------------------------------------------------
-    def _text_window(self, title: str, body: str, size: str, links: bool = False):
+    def _text_window(self, title: str, body: str, size: str, links: bool = False, buttons=()):
         win = tk.Toplevel(self)
         win.title(title)
         win.geometry(size)
@@ -363,7 +526,11 @@ class App(_Base):
         bg = st.lookup("TFrame", "background") or ("#1c1c1c" if self.dark else "#fafafa")
         fg = st.lookup("TLabel", "foreground") or ("#ffffff" if self.dark else "#000000")
         win.configure(background=bg)
-        ttk.Button(win, text=t("close"), command=win.destroy).pack(side="bottom", pady=10)
+        row = ttk.Frame(win)
+        row.pack(side="bottom", pady=10)
+        for label, cmd in buttons:
+            ttk.Button(row, text=label, command=cmd).pack(side="left", padx=4)
+        ttk.Button(row, text=t("close"), command=win.destroy).pack(side="left", padx=4)
         txt = tk.Text(win, wrap="word", padx=16, pady=12, relief="flat", borderwidth=0,
                       background=bg, foreground=fg, insertbackground=fg, font=self.f_small.copy())
         txt.pack(fill="both", expand=True)
@@ -387,10 +554,21 @@ class App(_Base):
         txt.configure(state="disabled")
 
     def help(self):
-        self._text_window(t("help_title"), t("help_text", version=VERSION), "620x640")
+        self._text_window(t("help_title"), t("help_text", version=VERSION), "640x680")
 
     def about(self):
-        self._text_window(t("about_title"), about_text(), "680x640", links=True)
+        self._text_window(t("about_title"), about_text(), "700x660", links=True,
+                          buttons=[(t("diag_copy"), self.copy_diag), (t("diag_log"), self.open_log_dir)])
+
+    def copy_diag(self):
+        self.clipboard_clear()
+        self.clipboard_append(diag.info_text(VERSION, i18n.lang()))
+        messagebox.showinfo(t("diag_copy"), t("diag_copied"), parent=self)
+
+    def open_log_dir(self):
+        d = os.path.dirname(diag.log_path())
+        os.makedirs(d, exist_ok=True)
+        open_path(d)
 
     # --- procesado -------------------------------------------------------------
     def _target_bytes(self):
@@ -400,101 +578,121 @@ class App(_Base):
             return None
         return int(mb * 1024 * 1024) if mb > 0 else None
 
-    def _set_busy(self, busy: bool):
+    def _set_busy(self, busy: bool, cancellable: bool | None = None):
         self.busy = busy
-        self.btn.state(["disabled"] if busy else ["!disabled"])
-        self.btn_est.state(["disabled"] if busy else ["!disabled"])
-        self.btn_cancel.state(["!disabled"] if busy else ["disabled"])
+        off, on = ["disabled"], ["!disabled"]
+        self.btn.state(off if busy else on)
+        self.btn_est.state(off if busy else on)
+        self.btn_prev.state(off if busy else on)
+        self.btn_cancel.state(on if (busy if cancellable is None else cancellable) else off)
+        self.btn_folder.state(on if (self.last_out and not busy) else off)
+
+    def _effective(self, p: str) -> str:
+        return self.override.get(p) or self.v_preset.get()
 
     def run(self):
         if not self.files:
             messagebox.showinfo("PDF Lite", t("msg_add_one"), parent=self)
             return
-        preset, target = self.v_preset.get(), None
-        if preset == "target":
+        target = None
+        if any(self._effective(p) == "target" for p in self.files):
             target = self._target_bytes()
             if target is None:
                 messagebox.showwarning("PDF Lite", t("msg_target_invalid"), parent=self)
                 return
+        harsh = [self._effective(p) for p in self.files
+                 if self.kind.get(p) == "scan" and self._effective(p) in ("high", "extreme")]
+        if harsh and not messagebox.askyesno("PDF Lite", t("warn_scan", level=t("level_" + harsh[0]).split(" · ")[0]),
+                                             parent=self):
+            return
         if self.v_replace.get() and not messagebox.askokcancel("PDF Lite", t("msg_replace_confirm"),
                                                                parent=self):
             return
         self._save()
+        outdir, replace = self.v_outdir.get().strip(), self.v_replace.get()
+        joblist, used, immediate = [], set(), []
         for p in self.files:
-            self.rows[p] = ((os.path.basename(p), fmt(os.path.getsize(p)), "", ""), ())
+            dst = compressor.default_output(p)
+            if outdir and not replace:
+                dst = os.path.join(outdir, os.path.basename(dst))
+            base, ext = os.path.splitext(dst)
+            n = 2
+            while dst in used:                      # mismo nombre desde carpetas distintas
+                dst, n = f"{base}_{n}{ext}", n + 1
+            used.add(dst)
+            self.res.pop(p, None)
+            if os.path.abspath(dst) == os.path.abspath(p):
+                immediate.append(p)
+                continue
+            joblist.append(jobs.Job(p, dst, self._effective(p), self.passwords.get(p),
+                                    self.v_strip.get(), target, replace))
         self._refresh_rows()
+        for p in immediate:
+            self.q.put(("err", p, t("err_same")))
         self.cancel_ev.clear()
+        self.prog.clear()
+        self.done = 0
+        self.last_out = ""
         self._set_busy(True)
         self.bar.configure(maximum=len(self.files), value=0)
-        opts = dict(preset=preset, target=target, outdir=self.v_outdir.get().strip(),
-                    strip=self.v_strip.get(), replace=self.v_replace.get())
-        threading.Thread(target=self._work, args=(list(self.files), opts, dict(self.passwords)),
-                         daemon=True).start()
+        threading.Thread(target=self._work, args=(joblist, len(immediate)), daemon=True).start()
 
     def cancel(self):
         self.cancel_ev.set()
         self.status.configure(text=t("status_cancelling"))
 
-    def _work(self, files, o, passwords):
+    def _work(self, joblist, skipped):
         n = tb = ta = 0
-        for i, p in enumerate(files, 1):
-            if self.cancel_ev.is_set():
-                break
-            self.q.put(("progress", i, len(files)))
-            dst = compressor.default_output(p)
-            if o["outdir"] and not o["replace"]:
-                dst = os.path.join(o["outdir"], os.path.basename(dst))
-            if os.path.abspath(dst) == os.path.abspath(p):
-                self.q.put(("err", p, t("err_same")))
-                continue
-            try:
-                res = compressor.compress(p, dst, o["preset"], password=passwords.get(p),
-                                          strip_meta=o["strip"], target_bytes=o["target"],
-                                          cancel=self.cancel_ev.is_set)
-                if o["replace"]:
-                    if res.size_after < res.size_before:
-                        compressor.replace_original(p, dst)
-                    elif os.path.exists(dst):
-                        os.remove(dst)
-                n, tb, ta = n + 1, tb + res.size_before, ta + res.size_after
-                self.q.put(("ok", p, res))
-            except compressor.Cancelled:
-                if os.path.exists(dst):
-                    os.remove(dst)
-                break
-            except compressor.PasswordError:
+
+        def on_event(kind, job, data):
+            nonlocal n, tb, ta
+            p = job.src
+            if kind == "ok":
+                n, tb, ta = n + 1, tb + data.size_before, ta + data.size_after
+                self.q.put(("ok", p, (data, job.replace)))
+            elif kind == "pw":
                 self.q.put(("err", p, t("err_password")))
-            except Exception as e:  # noqa: BLE001
-                self.q.put(("err", p, f"{t('err_generic')}: {e}"[:80]))
+            elif kind == "err":
+                diag.log.error("Error procesando un PDF: %s", data)
+                self.q.put(("err", p, f"{t('err_generic')}: {data}"[:80]))
+            else:                                   # start | prog | cancelled
+                self.q.put((kind, p, data))
+        try:
+            jobs.run_jobs(joblist, on_event, self.cancel_ev)
+        except Exception:  # noqa: BLE001
+            diag.log.exception("Fallo en el ejecutor de procesos")
         self.q.put(("done", self.cancel_ev.is_set(), (n, tb, ta)))
 
-    def _set_row(self, p, vals, tag):
-        self.rows[p] = (vals, (tag,) if tag else ())
-        if self.tree.exists(p):
-            self.tree.item(p, values=vals, tags=self.rows[p][1])
-
     # --- estimación ---------------------------------------------------------
+    def _selected_or_first(self):
+        sel = self.tree.selection()
+        return sel[0] if sel else (self.files[0] if self.files else None)
+
     def estimate(self):
-        if not self.files:
+        p = self._selected_or_first()
+        if not p:
             messagebox.showinfo("PDF Lite", t("msg_add_one"), parent=self)
             return
-        sel = self.tree.selection()
-        p = sel[0] if sel else self.files[0]
+        self.cancel_ev.clear()
         self._set_busy(True)
-        self.btn_cancel.state(["disabled"])
         self.status.configure(text=t("status_estimating"))
         pw, strip = self.passwords.get(p), self.v_strip.get()
 
         def work():
             try:
-                self.q.put(("est", p, compressor.estimate(p, pw, strip)))
+                self.q.put(("est", p, compressor.estimate(p, pw, strip, cancel=self.cancel_ev.is_set)))
+            except compressor.Cancelled:
+                self.q.put(("est", p, None))
             except Exception as e:  # noqa: BLE001
+                diag.log.error("Error estimando: %s", e)
                 self.q.put(("est", p, str(e)))
         threading.Thread(target=work, daemon=True).start()
 
     def _show_estimate(self, p, data):
         self._set_busy(False)
         self.status.configure(text=t("status_count", n=len(self.files)))
+        if data is None:
+            return
         if isinstance(data, str):
             messagebox.showwarning(t("est_title"), t("est_none", err=data), parent=self)
             return
@@ -504,6 +702,89 @@ class App(_Base):
             lines.append(t("est_row", level=t("level_" + lv), size=fmt(data[lv]),
                            pct=max(0.0, (1 - data[lv] / orig) * 100)))
         messagebox.showinfo(t("est_title"), "\n".join(lines), parent=self)
+
+    # --- vista previa -------------------------------------------------------------
+    def preview(self):
+        p = self._selected_or_first()
+        if not p:
+            messagebox.showinfo("PDF Lite", t("msg_add_one"), parent=self)
+            return
+        if self._prev and self._prev["win"].winfo_exists():
+            self._prev["win"].destroy()
+        win = tk.Toplevel(self)
+        win.title(t("prev_title", name=os.path.basename(p)))
+        win.transient(self)
+        top = ttk.Frame(win)
+        top.pack(fill="x", padx=14, pady=(12, 6))
+        ttk.Label(top, text=t("prev_level")).pack(side="left")
+        cur = self._effective(p)
+        names = {lv: t("level_" + lv) for lv in LEVELS}
+        level_var = tk.StringVar(value=names[cur if cur in LEVELS else "medium"])
+        cb = ttk.Combobox(top, textvariable=level_var, values=list(names.values()), state="readonly", width=26)
+        cb.pack(side="left", padx=(6, 18))
+        ttk.Label(top, text=t("prev_page")).pack(side="left")
+        page_var = tk.StringVar(value="1")
+        sp = ttk.Spinbox(top, from_=1, to=9999, width=5, textvariable=page_var)
+        sp.pack(side="left", padx=6)
+        total_lbl = ttk.Label(top, text="")
+        total_lbl.pack(side="left")
+        info = ttk.Label(win, text=t("prev_loading"), font=self.f_small)
+        info.pack(fill="x", padx=14)
+        imgs = ttk.Frame(win)
+        imgs.pack(padx=14, pady=8)
+        left, right = ttk.Label(imgs), ttk.Label(imgs)
+        ttk.Label(imgs, text=t("prev_orig"), font=self.f_big).grid(row=0, column=0)
+        ttk.Label(imgs, text=t("prev_new"), font=self.f_big).grid(row=0, column=1)
+        left.grid(row=1, column=0, padx=6)
+        right.grid(row=1, column=1, padx=6)
+        self._prev = {"win": win, "left": left, "right": right, "info": info, "total": total_lbl,
+                      "path": p, "names": names, "level": level_var, "page": page_var, "photos": []}
+
+        def refresh(*_):
+            self._request_preview()
+        cb.bind("<<ComboboxSelected>>", refresh)
+        sp.bind("<Return>", refresh)
+        sp.bind("<FocusOut>", refresh)
+        sp.configure(command=refresh)
+        self._request_preview()
+
+    def _request_preview(self):
+        pv = self._prev
+        if not pv or not pv["win"].winfo_exists():
+            return
+        inv = {v: k for k, v in pv["names"].items()}
+        level = inv.get(pv["level"].get(), "medium")
+        try:
+            page = int(pv["page"].get()) - 1
+        except ValueError:
+            page = 0
+        self._prev_token += 1
+        token = self._prev_token
+        pv["info"].configure(text=t("prev_loading"))
+        path, pw = pv["path"], self.passwords.get(pv["path"])
+
+        def work():
+            try:
+                self.q.put(("prev", token, compressor.preview(path, level, page, pw, width=340)))
+            except Exception as e:  # noqa: BLE001
+                diag.log.error("Error en la vista previa: %s", e)
+                self.q.put(("prev", token, str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_preview(self, token, data):
+        pv = self._prev
+        if token != self._prev_token or not pv or not pv["win"].winfo_exists():
+            return                                  # respuesta antigua o ventana cerrada
+        if isinstance(data, str):
+            pv["info"].configure(text=t("prev_error", err=data))
+            return
+        pv["photos"] = [tk.PhotoImage(data=base64.b64encode(data[k]).decode("ascii"))
+                        for k in ("orig_png", "new_png")]
+        pv["left"].configure(image=pv["photos"][0])
+        pv["right"].configure(image=pv["photos"][1])
+        pv["info"].configure(text=t("prev_sizes", a=fmt(data["orig_size"]), b=fmt(data["new_size"])))
+        pv["total"].configure(text=f"/ {data['pages']}")
+        pv["page"].set(str(data["page"] + 1))
 
     # --- actualizaciones -------------------------------------------------------
     def check_updates(self, silent: bool):
@@ -520,21 +801,44 @@ class App(_Base):
         if len(notes) > 600:
             notes = notes[:600] + "…"
         kw = dict(new=info.version, version=VERSION, notes=notes)
-        if updater.can_self_update() and info.installer_url:
+        if updater.can_self_update(info):
             if messagebox.askyesno(t("upd_available"), t("upd_self", **kw), parent=self):
                 self.status.configure(text=t("upd_downloading"))
-                threading.Thread(target=self._download, args=(info.installer_url,), daemon=True).start()
+                threading.Thread(target=self._download, args=(info.installer_url, info.sums_url),
+                                 daemon=True).start()
         elif messagebox.askyesno(t("upd_available"), t("upd_page", **kw), parent=self):
             webbrowser.open(info.page_url)
 
-    def _download(self, url: str):
+    def _download(self, url: str, sums_url: str):
         try:
-            self.q.put(("dl", updater.download_installer(url), None))
+            self.q.put(("dl", updater.download_installer(url, sums_url), None))
         except Exception as e:  # noqa: BLE001
+            diag.log.error("Descarga de la actualización fallida: %s", e)
             self.q.put(("dlerr", str(e), None))
 
-    # --- cola de eventos del hilo de trabajo -----------------------------------
+    # --- cola de eventos de los hilos de trabajo ---------------------------------
+    def _bar_update(self):
+        self.bar["value"] = self.done + sum(self.prog.values())
+
+    def _present(self):
+        """Trae la ventana al frente (cuando otra instancia le envía archivos)."""
+        try:
+            self.deiconify()
+            self.lift()
+            self.attributes("-topmost", True)
+            self.after(300, lambda: self.attributes("-topmost", False))
+            self.focus_force()
+        except tk.TclError:
+            pass
+
     def _poll(self):
+        if self.server is not None:
+            try:
+                while True:
+                    self.add_paths(self.server.inbox.get_nowait())
+                    self._present()
+            except queue.Empty:
+                pass
         try:
             while True:
                 kind, p, data = self.q.get_nowait()
@@ -543,52 +847,126 @@ class App(_Base):
                 elif kind == "dl":
                     self._save()
                     updater.launch_installer(p)
-                    self.destroy()
+                    self._shutdown()
                     return
                 elif kind == "dlerr":
                     self.status.configure(text=t("status_ready"))
                     messagebox.showerror(t("upd_title"), t("upd_dlerr", err=p), parent=self)
                 elif kind == "est":
                     self._show_estimate(p, data)
-                elif kind == "progress":
-                    self.status.configure(text=t("status_working", i=p, n=data))
+                elif kind == "prev":
+                    self._show_preview(p, data)
+                elif kind == "kind":
+                    if p in self.files:
+                        self.kind[p] = data
+                        self._refresh_row(p)
+                elif kind == "start":
+                    if p in self.files:
+                        self.prog[p] = 0.0
+                        self.res[p] = ("⏳ 0%", "", "run")
+                        self._refresh_row(p)
+                        self.status.configure(text=t("status_working", done=self.done, n=len(self.files)))
+                elif kind == "prog":
+                    if p in self.prog:
+                        self.prog[p] = data
+                        self.res[p] = (f"⏳ {data * 100:.0f}%", "", "run")
+                        self._refresh_row(p)
+                        self._bar_update()
                 elif kind == "ok":
-                    tag = "warn" if data.target_met is False else "ok"
-                    saving = f"{data.saved_pct:.0f}%" if data.target_met is not False else \
-                        f"{data.saved_pct:.0f}% ⚠"
-                    self._set_row(p, (os.path.basename(p), fmt(data.size_before),
-                                      fmt(data.size_after), saving), tag)
-                    self.bar.step(1)
+                    res, replaced = data
+                    self.prog.pop(p, None)
+                    self.done += 1
+                    warn = res.target_met is False
+                    saving = f"{res.saved_pct:.0f}%" + (" ⚠" if warn else "")
+                    self.res[p] = (fmt(res.size_after), saving, "warn" if warn else "ok")
+                    self._refresh_row(p)
+                    self.last_out = p if replaced else res.dst
+                    self._bar_update()
+                    self.status.configure(text=t("status_working", done=self.done, n=len(self.files)))
                 elif kind == "err":
-                    self._set_row(p, (os.path.basename(p), fmt(os.path.getsize(p)) if os.path.exists(p) else "",
-                                      "✖", data), "err")
-                    self.bar.step(1)
+                    self.prog.pop(p, None)
+                    self.done += 1
+                    self.res[p] = ("✖", data, "err")
+                    self._refresh_row(p)
+                    self._bar_update()
+                elif kind == "cancelled":
+                    self.prog.pop(p, None)
+                    self.res.pop(p, None)
+                    self._refresh_row(p)
                 elif kind == "done":
+                    self.prog.clear()
                     self._set_busy(False)
                     n, tb, ta = data
                     pct = (1 - ta / tb) * 100 if tb else 0
                     key = "status_cancelled" if p else "status_done"
                     self.status.configure(text=t(key, n=n, before=fmt(tb), after=fmt(ta), pct=pct))
-                    # Si se reemplazaron originales, los tamaños de la lista ya no son los de antes.
         except queue.Empty:
             pass
         self.after(100, self._poll)
 
-    # --- ajustes ------------------------------------------------------------------
+    # --- ajustes y cierre ------------------------------------------------------------
     def _save(self):
-        try:
-            target = float(self.v_target.get().replace(",", "."))
-        except ValueError:
-            target = self.cfg["target_mb"]
-        self.cfg.update(preset=self.v_preset.get(), target_mb=target, outdir=self.v_outdir.get().strip(),
-                        strip_meta=self.v_strip.get(), replace=self.v_replace.get(),
+        prof = self._current_profile()
+        self.cfg.update(preset=prof["preset"], target_mb=prof["target_mb"], outdir=prof["outdir"],
+                        strip_meta=prof["strip_meta"], replace=prof["replace"],
                         theme=self.v_theme.get())
         settings.save(self.cfg)
 
+    def _shutdown(self):
+        self.cancel_ev.set()                       # mata los procesos en marcha
+        if self.server is not None:
+            self.server.close()
+        self.destroy()
+
     def _close(self):
         self._save()
-        self.destroy()
+        self._shutdown()
+
+
+def selftest(outfile: str) -> int:
+    """Autocomprobación del programa empaquetado: abre la ventana con su tema, comprime con
+    procesos hijo y escribe «ok» (o el motivo del fallo) en `outfile`. Código 0 si todo va bien."""
+    import tempfile
+    try:
+        import pymupdf
+        work = tempfile.mkdtemp(prefix="pdflite_selftest_")
+        joblist = []
+        for i in range(2):
+            src = os.path.join(work, f"t{i}.pdf")
+            doc = pymupdf.open()
+            pix = pymupdf.Pixmap(pymupdf.csRGB, 900, 700, bytes([90, 120, 200]) * (900 * 700), False)
+            doc.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=pix)
+            doc.save(src)
+            doc.close()
+            joblist.append(jobs.Job(src, src[:-4] + "_l.pdf", "high"))
+        events = []
+        jobs.run_jobs(joblist, lambda k, j, d: events.append(k), threading.Event(), 2)
+        if events.count("ok") != 2:
+            raise RuntimeError(f"procesos hijo: {events}")
+        if sv_ttk is not None and not os.path.exists(os.path.join(os.path.dirname(sv_ttk.__file__), "sv.tcl")):
+            raise RuntimeError("falta el tema sv.tcl")
+        a = App()
+        a.update()
+        a.destroy()
+        msg = "ok"
+    except BaseException as e:  # noqa: BLE001
+        msg = f"fallo: {type(e).__name__}: {e}"
+    with open(outfile, "w", encoding="utf-8") as f:
+        f.write(msg)
+    return 0 if msg == "ok" else 1
+
+
+def main():
+    multiprocessing.freeze_support()              # imprescindible en los ejecutables de Windows
+    if len(sys.argv) == 3 and sys.argv[1] == "--selftest":
+        sys.exit(selftest(sys.argv[2]))
+    diag.setup()
+    diag.log.info("Inicio de PDF Lite %s", VERSION)
+    server, forwarded = instance.acquire(sys.argv[1:])
+    if forwarded:                                  # ya hay una ventana: se le han pasado los PDFs
+        return
+    App(sys.argv[1:], server).mainloop()
 
 
 if __name__ == "__main__":
-    App(sys.argv[1:]).mainloop()
+    main()

@@ -71,7 +71,7 @@ def test_original_untouched_and_kept_when_no_gain(tmp_path, monkeypatch):
     make_pdf(src, pages=1)
     raw = src.read_bytes()
 
-    def bigger(s, d, preset, password, strip):       # simula un PDF que ya no se puede reducir
+    def bigger(s, d, preset, password, strip, progress=None):       # simula un PDF que ya no se puede reducir
         with open(d, "wb") as f:
             f.write(raw + b"0" * 100)
         return os.path.getsize(d)
@@ -188,8 +188,9 @@ def test_languages_have_same_keys():
 
 def test_every_key_used_in_app_exists():
     src = open(os.path.join(ROOT, "app.py"), encoding="utf-8").read()
-    used = set(re.findall(r'\bt\("([a-z_0-9]+)"', src)) - {"level_", "theme_"}
-    used |= {f"level_{lv}" for lv in compressor.ORDER} | {f"theme_{x}" for x in ("auto", "light", "dark")}
+    used = set(re.findall(r'\bt\("([a-z_0-9]+)"', src)) - {"level_", "theme_", "kind_"}
+    used |= {f"level_{lv}" for lv in compressor.ORDER} | {f"theme_{x}" for x in ("auto", "light", "dark")} \
+        | {f"kind_{x}" for x in ("scan", "text", "mixed")} | {"level_target"}
     assert used <= set(i18n.TEXT["es"]), used - set(i18n.TEXT["es"])
 
 
@@ -227,3 +228,125 @@ def test_launch_env_drops_pyinstaller_variables():
     assert env["PATH"] == "x"
     assert not [k for k in env if k.startswith("_PYI_") or k == "_MEIPASS2"]
     assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+
+def test_progress_is_monotonic_and_ends_at_one(sample, tmp_path):
+    seen = []
+    compressor.compress(sample, str(tmp_path / "p.pdf"), "medium", progress=seen.append)
+    assert seen == sorted(seen) and seen[-1] == 1.0 and seen[0] < 0.5
+    seen.clear()
+    compressor.compress(sample, str(tmp_path / "p2.pdf"), compressor.TARGET, target_bytes=10,
+                        progress=seen.append)
+    assert seen == sorted(seen) and seen[-1] == 1.0
+
+
+def make_scan(path):
+    """Página que es solo una imagen a toda página, sin texto (como un escáner)."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, 600, 800, bytes([200, 200, 200]) * (600 * 800), False)
+    page.insert_image(page.rect, pixmap=pix)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+def test_analyze_kinds(tmp_path, sample):
+    assert compressor.analyze(make_scan(tmp_path / "scan.pdf")) == "scan"
+    txt = tmp_path / "txt.pdf"
+    d = pymupdf.open()
+    d.new_page().insert_text((72, 72), "Solo texto " * 10)
+    d.save(str(txt))
+    d.close()
+    assert compressor.analyze(str(txt)) == "text"
+    # imagen a toda página + texto encima: no es un escaneado puro
+    assert compressor.analyze(sample) == "mixed"
+
+
+def test_preview_returns_pngs_and_smaller_page(sample):
+    r = compressor.preview(sample, "high", page=1, width=300)
+    assert r["orig_png"][:4] == b"\x89PNG" and r["new_png"][:4] == b"\x89PNG"
+    assert r["pages"] == 2 and r["page"] == 1
+    assert r["new_size"] < r["orig_size"]
+    assert compressor.preview(sample, "low", page=99)["page"] == 1     # página fuera de rango se acota
+
+# --- verificación de la actualización ---------------------------------------------------
+def test_parse_sums_formats():
+    h1, h2 = "a" * 64, "B" * 64
+    text = f"{h1}  PDFLite-windows-x64.exe\n{h2} *PDFLite-setup-x64.exe\nbasura\n"
+    assert updater.parse_sums(text, "PDFLite-setup-x64.exe") == h2.lower()
+    assert updater.parse_sums(text, "PDFLite-windows-x64.exe") == h1
+    assert updater.parse_sums(text, "otro.exe") is None
+    assert updater.parse_sums(f"{h1}  out/PDFLite-setup-x64.exe", "PDFLite-setup-x64.exe") == h1
+
+
+def test_verify_file(tmp_path):
+    p = tmp_path / "x.bin"
+    p.write_bytes(b"hola")
+    good = updater.sha256_file(str(p))
+    updater.verify_file(str(p), good.upper())
+    with pytest.raises(updater.ChecksumError):
+        updater.verify_file(str(p), "0" * 64)
+
+
+def test_download_rejects_tampered_installer(monkeypatch, tmp_path):
+    import io
+    payload = b"instalador falso"
+    sums = f"{'1' * 64}  PDFLite-setup-x64.exe\n".encode()
+
+    def fake_urlopen(req, timeout=0):
+        url = req.full_url if hasattr(req, "full_url") else req
+        return io.BytesIO(sums if url.endswith("SHA256SUMS") else payload)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(updater.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    with pytest.raises(updater.ChecksumError):
+        updater.download_installer("https://github.com/x/y/PDFLite-setup-x64.exe",
+                                   "https://github.com/x/y/SHA256SUMS")
+    assert not (tmp_path / "PDFLite-setup-x64.exe").exists()     # se borra lo descargado
+
+
+def test_download_accepts_matching_installer(monkeypatch, tmp_path):
+    import hashlib
+    import io
+    payload = b"instalador bueno"
+    sums = f"{hashlib.sha256(payload).hexdigest()}  PDFLite-setup-x64.exe\n".encode()
+
+    def fake_urlopen(req, timeout=0):
+        return io.BytesIO(sums if req.full_url.endswith("SHA256SUMS") else payload)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(updater.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    path = updater.download_installer("https://github.com/x/y/PDFLite-setup-x64.exe",
+                                      "https://github.com/x/y/SHA256SUMS")
+    assert open(path, "rb").read() == payload
+
+
+def test_download_refuses_foreign_hosts():
+    with pytest.raises(ValueError):
+        updater.download_installer("https://evil.example/PDFLite-setup-x64.exe",
+                                   "https://github.com/x/y/SHA256SUMS")
+
+
+def test_self_update_needs_sums(monkeypatch):
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    full = updater.UpdateInfo("2", "", "u", "https://github.com/i", "https://github.com/s")
+    assert updater.can_self_update(full)
+    assert not updater.can_self_update(updater.UpdateInfo("2", "", "u", "https://github.com/i", None))
+    assert not updater.can_self_update(updater.UpdateInfo("2", "", "u", None, None))
+
+def test_make_manifests(tmp_path):
+    import json
+    import subprocess
+    import zipfile
+    (tmp_path / "PDFLite-windows-x64.exe").write_bytes(b"portable")
+    (tmp_path / "PDFLite-setup-x64.exe").write_bytes(b"setup")
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_manifests.py"), "9.8.7", str(tmp_path)],
+                   check=True)
+    scoop = json.loads((tmp_path / "pdflite.json").read_text(encoding="utf-8"))
+    assert scoop["version"] == "9.8.7"
+    assert scoop["architecture"]["64bit"]["hash"] == updater.sha256_file(str(tmp_path / "PDFLite-windows-x64.exe"))
+    assert "v9.8.7/PDFLite-windows-x64.exe" in scoop["architecture"]["64bit"]["url"]
+    with zipfile.ZipFile(tmp_path / "PDFLite-winget-manifest.zip") as z:
+        names = z.namelist()
+        assert len(names) == 3 and all("/9.8.7/" in n for n in names)
+        inst = next(z.read(n).decode("utf-8") for n in names if n.endswith(".installer.yaml"))
+        assert updater.sha256_file(str(tmp_path / "PDFLite-setup-x64.exe")).upper() in inst

@@ -7,3 +7,7 @@ dist/
 installer_out/
 assets/preview.png
 .pytest_cache/
+dist_dir/
+build_dir/
+dmg_src/
+out/

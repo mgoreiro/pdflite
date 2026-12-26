@@ -1,4 +1,4 @@
-; PDF Lite - instalador para Windows (Inno Setup 6)
+﻿; PDF Lite - instalador para Windows (Inno Setup 6)
 ; Copyright (C) 2026 Miguel González Oreiro <mgoreiro@gmail.com>
 ; SPDX-License-Identifier: AGPL-3.0-or-later
 ;
@@ -42,8 +42,22 @@ UninstallDisplayName={#MyAppName}
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+spanish.ContextMenuTask=Añadir "Aligerar con PDF Lite" al menú contextual de los PDF
+english.ContextMenuTask=Add "Shrink with PDF Lite" to the PDF context menu
+spanish.ContextMenuEntry=Aligerar con PDF Lite
+english.ContextMenuEntry=Shrink with PDF Lite
+spanish.Integration=Integración con Windows:
+english.Integration=Windows integration:
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "contextmenu"; Description: "{cm:ContextMenuTask}"; GroupDescription: "{cm:Integration}"
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFLite"; ValueType: string; ValueName: ""; ValueData: "{cm:ContextMenuEntry}"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFLite"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExe}"""; Tasks: contextmenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFLite\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExe}"" ""%1"""; Tasks: contextmenu
 
 [Files]
 Source: "dist\{#MyAppExe}"; DestDir: "{app}"; Flags: ignoreversion

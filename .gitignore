@@ -6,3 +6,4 @@ dist/
 .venv/
 installer_out/
 assets/preview.png
+.pytest_cache/

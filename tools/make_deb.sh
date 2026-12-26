@@ -3,7 +3,7 @@
 # Uso: tools/make_deb.sh <carpeta dist/PDFLite> <salida.deb> <versión>
 set -euo pipefail
 src="$1"; out="$2"; ver="${3:-0.0.0}"
-ver="${ver//-/~}"                      # 0.0.0-dev -> 0.0.0~dev (válido en Debian)
+ver="$(printf '%s' "$ver" | tr '-' '~')"   # 0.0.0-dev -> 0.0.0~dev (válido en Debian)
 root="$(mktemp -d)/pdflite"
 mkdir -p "$root/DEBIAN" "$root/opt/pdflite" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/pixmaps"
 cp -a "$src/." "$root/opt/pdflite/"

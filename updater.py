@@ -71,5 +71,18 @@ def download_installer(url: str) -> str:
     return dst
 
 
+def clean_env(environ=None) -> dict:
+    """Entorno sin las variables internas de PyInstaller.
+
+    Si un ejecutable «onefile» lanza a otro (el instalador, que a su vez abre la app nueva),
+    el hijo hereda esas variables y intenta usar la carpeta temporal _MEI... del padre, que se
+    borra al cerrarse éste: «Failed to load Python DLL». Se limpian y se pide un arranque limpio.
+    """
+    env = {k: v for k, v in (os.environ if environ is None else environ).items()
+           if not (k.startswith("_PYI_") or k == "_MEIPASS2")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def launch_installer(path: str) -> None:
-    subprocess.Popen([path], close_fds=True)  # noqa: S603
+    subprocess.Popen([path], close_fds=True, env=clean_env())  # noqa: S603

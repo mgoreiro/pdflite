@@ -219,3 +219,10 @@ def test_version_parsing_edge_cases():
 def test_version_file_matches_format():
     import _version
     assert re.fullmatch(r"\d+\.\d+\.\d+", _version.__version__)
+
+def test_launch_env_drops_pyinstaller_variables():
+    env = updater.clean_env({"PATH": "x", "_PYI_APPLICATION_HOME_DIR": "C:/Temp/_MEI1",
+                             "_PYI_ARCHIVE_FILE": "a", "_PYI_PARENT_PROCESS_LEVEL": "0", "_MEIPASS2": "m"})
+    assert env["PATH"] == "x"
+    assert not [k for k in env if k.startswith("_PYI_") or k == "_MEIPASS2"]
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

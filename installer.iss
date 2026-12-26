@@ -70,3 +70,20 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Si el instalador lo lanzó una versión anterior de PDF Lite (actualización automática), heredó
+// variables internas de PyInstaller que harían fallar a la app nueva al abrirse
+// («Failed to load Python DLL ... _MEI...»). Se eliminan para que arranque limpia.
+function SetEnvironmentVariableW(lpName: String; lpValue: Cardinal): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+begin
+  SetEnvironmentVariableW('_PYI_APPLICATION_HOME_DIR', 0);
+  SetEnvironmentVariableW('_PYI_ARCHIVE_FILE', 0);
+  SetEnvironmentVariableW('_PYI_PARENT_PROCESS_LEVEL', 0);
+  SetEnvironmentVariableW('_PYI_SPLASH_IPC', 0);
+  SetEnvironmentVariableW('_MEIPASS2', 0);
+  Result := True;
+end;

@@ -293,7 +293,7 @@ def test_download_rejects_tampered_installer(monkeypatch, tmp_path):
     payload = b"instalador falso"
     sums = f"{'1' * 64}  PDFLite-setup-x64.exe\n".encode()
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, context=None):
         url = req.full_url if hasattr(req, "full_url") else req
         return io.BytesIO(sums if url.endswith("SHA256SUMS") else payload)
     monkeypatch.setattr(updater.urllib.request, "urlopen", fake_urlopen)
@@ -310,7 +310,7 @@ def test_download_accepts_matching_installer(monkeypatch, tmp_path):
     payload = b"instalador bueno"
     sums = f"{hashlib.sha256(payload).hexdigest()}  PDFLite-setup-x64.exe\n".encode()
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, context=None):
         return io.BytesIO(sums if req.full_url.endswith("SHA256SUMS") else payload)
     monkeypatch.setattr(updater.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(updater.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
@@ -350,3 +350,71 @@ def test_make_manifests(tmp_path):
         assert len(names) == 3 and all("/9.8.7/" in n for n in names)
         inst = next(z.read(n).decode("utf-8") for n in names if n.endswith(".installer.yaml"))
         assert updater.sha256_file(str(tmp_path / "PDFLite-setup-x64.exe")).upper() in inst
+
+# --- red: TLS y reintento con curl --------------------------------------------------------
+def _cert_error():
+    import ssl
+    import urllib.error
+    return urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get issuer certificate"))
+
+
+def test_ssl_context_keeps_verification_and_partial_chain():
+    import ssl
+    ctx = updater.ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    assert ctx.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+
+
+def test_fetch_falls_back_to_curl_only_on_certificate_errors(monkeypatch, tmp_path):
+    calls = []
+
+    def boom(req, timeout=0, context=None):
+        raise _cert_error()
+
+    def fake_curl(url, dst, headers, timeout):
+        calls.append(url)
+        open(dst, "wb").write(b"desde curl")
+    monkeypatch.setattr(updater.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(updater, "_curl_get", fake_curl)
+    dst = tmp_path / "x"
+    updater.fetch("https://github.com/a/b", str(dst))
+    assert calls == ["https://github.com/a/b"] and dst.read_bytes() == b"desde curl"
+
+
+def test_fetch_does_not_hide_other_errors(monkeypatch, tmp_path):
+    import urllib.error
+    called = []
+
+    def http404(req, timeout=0, context=None):
+        raise urllib.error.HTTPError("https://github.com/x", 404, "no", {}, None)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", http404)
+    monkeypatch.setattr(updater, "_curl_get", lambda *a: called.append(a))
+    with pytest.raises(urllib.error.HTTPError):
+        updater.fetch("https://github.com/x", str(tmp_path / "y"))
+    assert not called                                     # un 404 no es un problema de certificado
+
+
+def test_fetch_limit(monkeypatch, tmp_path):
+    import io
+    monkeypatch.setattr(updater.urllib.request, "urlopen",
+                        lambda req, timeout=0, context=None: io.BytesIO(b"x" * 5000))
+    with pytest.raises(ValueError):
+        updater.fetch("https://github.com/x", str(tmp_path / "y"), limit=1000)
+
+
+def test_check_latest_reports_new_version_even_through_curl_fallback(monkeypatch):
+    import json as _json
+
+    def boom(req, timeout=0, context=None):
+        raise _cert_error()
+
+    def fake_curl(url, dst, headers, timeout):
+        open(dst, "w", encoding="utf-8").write(_json.dumps({
+            "tag_name": "v9.9.9", "body": "n", "html_url": "https://github.com/x/releases/tag/v9.9.9",
+            "assets": [{"name": "PDFLite-setup-x64.exe", "browser_download_url": "https://github.com/i"},
+                       {"name": "SHA256SUMS", "browser_download_url": "https://github.com/s"}]}))
+    monkeypatch.setattr(updater.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(updater, "_curl_get", fake_curl)
+    info = updater.check_latest("1.0.0")
+    assert info and info.version == "9.9.9" and info.sums_url == "https://github.com/s"
+    assert updater.check_latest("9.9.9") is None

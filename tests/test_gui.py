@@ -212,3 +212,15 @@ def test_selftest_mode(app, tmp_path):
     out = tmp_path / "selftest.txt"
     assert appmod.selftest(str(out)) == 0
     assert out.read_text(encoding="utf-8") == "ok"
+
+def test_failed_update_download_offers_manual_page(app, monkeypatch):
+    import tkinter.messagebox as mb
+    import webbrowser
+    asked, opened = [], []
+    monkeypatch.setattr(mb, "askyesno", lambda title, msg, **k: asked.append(msg) or True)
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    app._upd_page = "https://github.com/mgoreiro/pdflite/releases/tag/v9.9.9"
+    app.q.put(("dlerr", "CERTIFICATE_VERIFY_FAILED", None))
+    pump(app, lambda: opened)
+    assert opened == [app._upd_page]
+    assert "CERTIFICATE_VERIFY_FAILED" in asked[0]

@@ -10,9 +10,12 @@ import json
 import logging
 import os
 import re
+import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
@@ -38,6 +41,58 @@ class ChecksumError(ValueError):
     """La descarga no coincide con la suma SHA-256 publicada."""
 
 
+# --- red -------------------------------------------------------------------------------------
+def ssl_context() -> ssl.SSLContext:
+    """Contexto TLS con verificación completa. Activa VERIFY_X509_PARTIAL_CHAIN, que Python 3.13+
+    trae por defecto y 3.12 no: admite como ancla un intermedio presente en el almacén del
+    sistema, necesario cuando el servidor no envía la cadena completa (p. ej. certificados
+    recientes de Let's Encrypt)."""
+    ctx = ssl.create_default_context()
+    ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
+    return ctx
+
+
+def _is_cert_error(exc: BaseException) -> bool:
+    return isinstance(getattr(exc, "reason", exc), ssl.SSLError)
+
+
+def _curl_get(url: str, dst: str, headers: dict, timeout: int) -> None:
+    """Descarga con el curl del sistema (en Windows usa Schannel y el almacén de certificados
+    del sistema, que completa cadenas incompletas). Mantiene la verificación TLS y solo HTTPS."""
+    exe = shutil.which("curl")
+    if not exe:
+        raise OSError("curl no disponible")
+    cmd = [exe, "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", str(timeout),
+           "-o", dst]
+    for k, v in headers.items():
+        cmd += ["-H", f"{k}: {v}"]
+    subprocess.run(cmd + [url], check=True, timeout=timeout + 15,  # noqa: S603
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def fetch(url: str, dst: str, timeout: int = TIMEOUT, headers: dict | None = None,
+          limit: int | None = None) -> None:
+    """Descarga `url` a `dst`. Ante un fallo de certificado reintenta con curl del sistema;
+    cualquier otro error se propaga. `limit` (bytes) acota el tamaño aceptado."""
+    headers = {**UA, **(headers or {})}
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r, \
+                open(dst, "wb") as f:
+            total = 0
+            while chunk := r.read(1 << 16):
+                total += len(chunk)
+                if limit and total > limit:
+                    raise ValueError("respuesta demasiado grande")
+                f.write(chunk)
+    except (urllib.error.URLError, ssl.SSLError) as e:
+        if not _is_cert_error(e):
+            raise
+        log.warning("Fallo de certificado TLS (%s); reintento con el curl del sistema", e)
+        _curl_get(url, dst, headers, max(timeout, 30))
+
+
+# --- versiones -------------------------------------------------------------------------------
 def parse_version(text: str) -> tuple[int, ...]:
     """'v1.2.3' -> (1, 2, 3). Devuelve () si no se puede interpretar."""
     nums = re.findall(r"\d+", text.split("-")[0])
@@ -46,10 +101,12 @@ def parse_version(text: str) -> tuple[int, ...]:
 
 def check_latest(current: str) -> UpdateInfo | None:
     """Devuelve información si hay una versión más nueva; None si no, o ante cualquier error."""
+    tmp = tempfile.mkdtemp(prefix="pdflite_chk_")
     try:
-        req = urllib.request.Request(API_URL, headers={"Accept": "application/vnd.github+json", **UA})
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            data = json.load(r)
+        path = os.path.join(tmp, "latest.json")
+        fetch(API_URL, path, headers={"Accept": "application/vnd.github+json"}, limit=1 << 20)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
         if data.get("draft") or data.get("prerelease"):
             return None
         tag = data.get("tag_name", "")
@@ -62,6 +119,8 @@ def check_latest(current: str) -> UpdateInfo | None:
     except Exception as e:  # noqa: BLE001 - sin red o API caída: no molestar al usuario
         log.info("Comprobación de actualizaciones sin resultado: %s", e)
         return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def can_self_update(info: UpdateInfo | None = None) -> bool:
@@ -73,6 +132,7 @@ def can_self_update(info: UpdateInfo | None = None) -> bool:
     return ok
 
 
+# --- verificación ----------------------------------------------------------------------------
 def parse_sums(text: str, name: str) -> str | None:
     """Busca el hash de `name` en un SHA256SUMS («<hex>  <archivo>» o «<hex> *<archivo>»)."""
     for line in text.splitlines():
@@ -106,17 +166,16 @@ def download_installer(url: str, sums_url: str) -> str:
     Si no coincide, borra el archivo y lanza ChecksumError. Devuelve la ruta."""
     _check_url(url)
     _check_url(sums_url)
-    req = urllib.request.Request(sums_url, headers=UA)
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        sums = r.read(1 << 20).decode("utf-8", "replace")
-    expected = parse_sums(sums, INSTALLER_ASSET)
+    tmp = tempfile.mkdtemp(prefix="pdflite_upd_")
+    sums_path = os.path.join(tmp, SUMS_ASSET)
+    fetch(sums_url, sums_path, limit=1 << 20)
+    with open(sums_path, encoding="utf-8", errors="replace") as f:
+        expected = parse_sums(f.read(), INSTALLER_ASSET)
+    os.remove(sums_path)
     if not expected:
         raise ChecksumError("la release no publica la suma del instalador")
-    dst = os.path.join(tempfile.mkdtemp(prefix="pdflite_upd_"), INSTALLER_ASSET)
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=60) as r, open(dst, "wb") as f:
-        while chunk := r.read(1 << 16):
-            f.write(chunk)
+    dst = os.path.join(tmp, INSTALLER_ASSET)
+    fetch(url, dst, timeout=60)
     try:
         verify_file(dst, expected)
     except ChecksumError:

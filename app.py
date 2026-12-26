@@ -804,6 +804,7 @@ class App(_Base):
         if updater.can_self_update(info):
             if messagebox.askyesno(t("upd_available"), t("upd_self", **kw), parent=self):
                 self.status.configure(text=t("upd_downloading"))
+                self._upd_page = info.page_url
                 threading.Thread(target=self._download, args=(info.installer_url, info.sums_url),
                                  daemon=True).start()
         elif messagebox.askyesno(t("upd_available"), t("upd_page", **kw), parent=self):
@@ -851,7 +852,13 @@ class App(_Base):
                     return
                 elif kind == "dlerr":
                     self.status.configure(text=t("status_ready"))
-                    messagebox.showerror(t("upd_title"), t("upd_dlerr", err=p), parent=self)
+                    page = getattr(self, "_upd_page", "")
+                    msg = t("upd_dlerr", err=p)
+                    if page:                    # ofrece la descarga manual desde el navegador
+                        if messagebox.askyesno(t("upd_title"), f"{msg}\n\n{t('upd_open_page')}", parent=self):
+                            webbrowser.open(page)
+                    else:
+                        messagebox.showerror(t("upd_title"), msg, parent=self)
                 elif kind == "est":
                     self._show_estimate(p, data)
                 elif kind == "prev":
@@ -945,6 +952,7 @@ def selftest(outfile: str) -> int:
             raise RuntimeError(f"procesos hijo: {events}")
         if sv_ttk is not None and not os.path.exists(os.path.join(os.path.dirname(sv_ttk.__file__), "sv.tcl")):
             raise RuntimeError("falta el tema sv.tcl")
+        updater.ssl_context()                      # el módulo ssl y los certificados se cargan
         a = App()
         a.update()
         a.destroy()

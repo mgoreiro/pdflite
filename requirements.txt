@@ -1,4 +1,4 @@
-PyMuPDF>=1.24.2
+PyMuPDF>=2.3
 tkinterdnd2>=0.3.0
 sv-ttk>=2.6
 darkdetect>=0.8

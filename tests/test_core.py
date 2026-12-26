@@ -105,7 +105,8 @@ def test_target_unreachable_keeps_smallest(sample, tmp_path):
     r = compressor.compress(sample, str(dst), compressor.TARGET, target_bytes=10)
     assert r.target_met is False
     assert r.preset_used == "extreme"
-    assert r.size_after == compressor.estimate(sample)["extreme"]
+    # El mismo PDF puede diferir unos bytes entre ejecuciones (identificadores internos).
+    assert abs(r.size_after - compressor.estimate(sample)["extreme"]) <= 256
 
 
 def test_target_already_satisfied_copies_original(sample, tmp_path):

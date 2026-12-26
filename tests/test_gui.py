@@ -28,6 +28,7 @@ def app(tmp_path, monkeypatch):
     import app as appmod
     monkeypatch.setattr(appmod.updater, "check_latest", lambda current: None)
     import i18n
+    settings.save({**settings.DEFAULTS, "lang": "es"})      # no depender del idioma del sistema
     i18n.set_lang("es")
     try:
         a = appmod.App()

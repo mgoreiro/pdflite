@@ -112,7 +112,7 @@ jobs:
           & $iscc "/DMyAppVersion=$v" installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "installer_out\PDFLite-setup-x64-$v.exe" "out\PDFLite-setup-x64.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: PDFLite-${{ matrix.name }}
           path: out/*
